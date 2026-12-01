@@ -12,6 +12,7 @@ from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from tests.e2e.curva_focus import LOCK_SCREEN, RESET_SPIES, SPY_AUDIO, SPY_VIBRATION
+from tests.e2e.curva_offline import visit_once_under_service_worker, wait_for_saved_read
 from tests.e2e.curva_login import enter_with_magic_link
 
 
@@ -356,6 +357,9 @@ def test_guided_top_set_finishes_and_survives_reload(page: Page, live_server):
     expect(page.locator('[data-workout-guided-timer]')).to_contain_text('Descanso')
     expect(page.locator('[data-guided-receipt]')).to_contain_text('50 kg')
 
+    # Recarregar com a série ainda no ar a deixa sob o lease da aba morta e o
+    # encerramento vira "pendente de envio" (ver _wait_for_empty_guided_queue).
+    _wait_for_empty_guided_queue(page)
     page.reload()
     expect(page.locator('[data-workout-guided-active]')).to_be_visible()
     expect(page.locator('[data-guided-screen="rest"]')).to_be_visible()
@@ -373,7 +377,7 @@ def test_guided_top_set_finishes_and_survives_reload(page: Page, live_server):
 @pytest.mark.django_db(transaction=True)
 @override_settings(DEBUG=True)
 def test_last_week_guided_load_fills_this_week_suggestion(page: Page, live_server):
-    """100 kg na Top da semana 1 aparece, sem digitar, como 107,5 kg na semana 2."""
+    """100 kg na Top da semana 1 aparece, sem digitar, como 105 kg na semana 2."""
     from public_workouts.models import (
         PublicWorkoutAccount, PublicWorkoutLoginToken, PublicWorkoutSubscription, PublicWorkoutTrainingSession,
     )
@@ -420,10 +424,10 @@ def test_last_week_guided_load_fills_this_week_suggestion(page: Page, live_serve
     _start_guided(page)
     weight = page.locator('[data-workout-guided-weight]')
     plan = page.locator('[data-guided-plan]')
-    # Aquecimento 1 = 40% da Top sugerida (107,5) -> 42,5 kg, já preenchido.
+    # Aquecimento 1 = 40% da Top sugerida (105) -> 42 -> 42,5 kg, já preenchido.
     expect(weight).to_have_value('42,5')
     expect(plan).to_contain_text('Série principal hoje')
-    expect(page.locator('[data-guided-plan-from]')).to_have_text('107,5 kg')
+    expect(page.locator('[data-guided-plan-from]')).to_have_text('105 kg')
     expect(page.locator('[data-guided-plan-to]')).to_have_text('42,5 kg')
     expect(page.locator('[data-guided-plan-delta]')).to_have_text('40%')
     expect(page.locator('[data-guided-weight-source]')).to_contain_text('ajuste se precisar')
@@ -431,13 +435,14 @@ def test_last_week_guided_load_fills_this_week_suggestion(page: Page, live_serve
         page.locator('[data-workout-guided-skip]').click()
         if page.locator('[data-guided-skip-rest]').is_visible():
             page.locator('[data-guided-skip-rest]').click()
-    # Top: 100 x 76/67 = 113,4, teto 80% do 1RM estimado (133,3) = 106,7 -> 107,5 kg.
-    expect(weight).to_have_value('107,5')
-    # O quadro conta de onde veio: semana passada 100 kg -> hoje 107,5 kg (+8%), fase da semana.
+    # Top: a carga segue o esforço feito contra o pedido da semana (Epley com RIR):
+    # 100 x 8 RIR 2 (10 reps) -> 7 reps RIR 1,5 (8,5) = 100 x 1,333/1,283 = 103,9 -> 105 kg.
+    expect(weight).to_have_value('105')
+    # O quadro conta de onde veio: semana passada 100 kg -> hoje 105 kg (+5%), fase da semana.
     expect(page.locator('[data-guided-plan-from-label]')).to_have_text('Semana passada')
     expect(page.locator('[data-guided-plan-from]')).to_have_text('100 kg')
-    expect(page.locator('[data-guided-plan-to]')).to_have_text('107,5 kg')
-    expect(page.locator('[data-guided-plan-delta]')).to_have_text('+8%')
+    expect(page.locator('[data-guided-plan-to]')).to_have_text('105 kg')
+    expect(page.locator('[data-guided-plan-delta]')).to_have_text('+5%')
     expect(page.locator('[data-guided-plan-why]')).to_have_text('Semana 2 de 2 · Força-Hipertrofia · cálculo automático')
     expect(page.locator('[data-guided-weight-source]')).to_have_text('Calculada automaticamente · ajuste se precisar')
     if screenshot_path := os.environ.get('CURVA_LOAD_PLAN_SCREENSHOT'):
@@ -594,6 +599,106 @@ def test_guided_start_and_set_sync_after_network_returns(page: Page, live_server
     session = PublicWorkoutTrainingSession.objects.get(account=account)
     assert session.outcome == 'completed'
     assert session.sets.get().weight_kg == Decimal('52.50')
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+@override_settings(DEBUG=True)
+def test_app_opens_complete_without_network_and_syncs_when_it_returns(page: Page, live_server):
+    """F1 offline-first: academia sem sinal abre o MESMO app, treina pelo
+    guiado e, com a conexão de volta, o servidor recebe tudo — sem a página
+    do aluno passar pelo Cache Storage (A4)."""
+    from public_workouts.models import PublicWorkoutTrainingSession
+
+    account, token = _prepare_guided_student()
+    enter_with_magic_link(page, f'{live_server.url}/treinos/login?token={token.token}&next=/renan/bruno')
+    _wait_for_offline_scope(page)
+    visit_once_under_service_worker(page)
+
+    page.context.set_offline(True)
+    page.reload()
+    banner = page.locator('[data-offline-banner]')
+    expect(banner).to_be_visible()
+    expect(banner).to_contain_text('Modo offline · treino salvo em')
+    assert page.locator('[data-offline-open]').count() == 0, 'abriu o modo de emergência, não o app'
+    assert page.evaluate('Boolean(document.body.dataset.offlineSnapshot)')
+    page.locator('[data-workout-cycle-nav][data-cycle-key="treino"]').click()
+    _start_guided(page)
+    expect(page.locator('[data-workout-guided-status]')).to_contain_text('iniciado neste aparelho')
+    page.locator('[data-workout-guided-weight]').fill('42.5')
+    page.locator('[data-workout-guided-reps]').fill('8')
+    page.locator('[data-workout-guided-set]').click()
+    # O texto do status depende de navigator.onLine ("salva neste aparelho" com
+    # false; "Envio pendente" quando o aparelho acha que tem rede e o envio
+    # falha — o Chromium do CI fica nesse segundo caso). Nos dois, a série
+    # tem que estar na fila do aparelho: é isso que importa.
+    queued_set = """async () => {
+      const scope = localStorage.getItem('curva-guided-scope:bruno');
+      const rows = await window.CurvaGuidedOutbox.list(scope);
+      return rows.some((row) => row.payload.action === 'set' && String(row.payload.weight_kg) === '42.5');
+    }"""
+    for _ in range(100):
+        if page.evaluate(queued_set):
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError('a série feita sem rede não ficou na fila do aparelho')
+    expect(page.locator('[data-sync-badge]')).to_contain_text('a enviar')
+    assert not PublicWorkoutTrainingSession.objects.filter(account=account).exists()
+
+    page.context.set_offline(False)
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(page.locator('[data-workout-guided-status]')).to_contain_text('Tudo enviado', timeout=15000)
+    expect(banner).to_contain_text('Conexão de volta')
+    expect(page.locator('[data-offline-banner-reload]')).to_be_visible()
+    expect(page.locator('[data-sync-badge]')).to_be_hidden()
+    session = PublicWorkoutTrainingSession.objects.get(account=account)
+    assert session.sets.get().weight_kg == Decimal('42.50')
+
+    cached = page.evaluate("""async () => {
+      const urls = [];
+      for (const name of await caches.keys()) {
+        for (const request of await (await caches.open(name)).keys()) urls.push(request.url);
+      }
+      return urls;
+    }""")
+    assert not any('/renan/bruno' in url and not url.endswith('.webmanifest') for url in cached), cached
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+@override_settings(DEBUG=True)
+def test_assessment_recorded_offline_reaches_the_server_once(page: Page, live_server):
+    """F2 offline-first: a aba Avaliação abre da cópia local e a avaliação
+    feita sem rede sobe uma única vez quando a conexão volta."""
+    from public_workouts.models import PublicWorkoutAssessment
+
+    account, token = _prepare_guided_student()
+    enter_with_magic_link(page, f'{live_server.url}/treinos/login?token={token.token}&next=/renan/bruno')
+    _wait_for_offline_scope(page)
+    visit_once_under_service_worker(page)
+    wait_for_saved_read(page, account.pk, '/renan/bruno/avaliacoes.json')
+
+    page.context.set_offline(True)
+    page.reload()
+    page.locator('[data-workout-cycle-nav][data-cycle-key="avaliacao"]').click()
+    notes = page.locator('.assess-offline-notes')
+    expect(notes).to_contain_text('Sem conexão: avaliações salvas neste aparelho em')
+    page.locator('#assess-f-weight').fill('79.4')
+    page.locator('.assess-form-submit').click()
+    expect(page.locator('#assess-f-feedback')).to_contain_text('Salva neste aparelho')
+    expect(notes).to_contain_text('1 avaliação aguardando envio')
+    expect(page.locator('[data-sync-badge]')).to_contain_text('1 registro a enviar')
+    assert not PublicWorkoutAssessment.objects.filter(plan_slug='bruno').exists()
+
+    page.context.set_offline(False)
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(page.locator('[data-sync-badge]')).to_be_hidden(timeout=15000)
+    expect(notes).to_be_hidden()
+    rows = PublicWorkoutAssessment.objects.filter(plan_slug='bruno')
+    assert rows.count() == 1
+    assert rows.get().weight_kg == Decimal('79.40')
+    assert rows.get().idempotency_key
 
 
 @pytest.mark.e2e

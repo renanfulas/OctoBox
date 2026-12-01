@@ -4,7 +4,10 @@ After=network-online.target octobox-gunicorn.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/srv/octobox/app
+WorkingDirectory=/srv/octobox/current
+EnvironmentFile=-/srv/octobox/current/.release.env
 EnvironmentFile=-/srv/octobox/shared/octobox.env
-ExecStart=/srv/octobox/venv/bin/python manage.py reconcile_public_workout_operations
-User=root
+ExecStart=/srv/octobox/current/venv/bin/python manage.py reconcile_public_workout_operations
+User=octobox
+Group=octobox
+UMask=0077

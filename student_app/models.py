@@ -239,6 +239,7 @@ class WeeklyWodPlan(TimeStampedModel):
     label = models.CharField(max_length=140, blank=True)
     source_text = models.TextField(blank=True)
     parsed_payload = models.JSONField(default=dict, blank=True)
+    revision = models.PositiveIntegerField(default=1)
     status = models.CharField(max_length=24, choices=WeeklyWodPlanStatus.choices, default=WeeklyWodPlanStatus.DRAFT)
     # on_delete=DO_NOTHING: ver control.services.delete_user_safely e o
     # comentario completo em dashboard/models.py.
@@ -640,43 +641,34 @@ class MovementLibrary(models.Model):
         return f'{self.slug} — {self.label_pt}'
 
 
-class WodGenerationCreditLedger(TimeStampedModel):
-    """Cota mensal de geracoes automaticas de treino via Haiku ("Monte um treino pra mim").
+# Keep the established import surface while model definitions live in a focused module.
+from student_app.model_definitions.wod_intents import WodApplyIntent, WodInputDraft  # noqa: E402
+from student_app.model_definitions.wod_generation_credits import WodGenerationCreditLedger  # noqa: E402
 
-    Por que existe:
-    - a geracao automatica de treino (Fase 3, futura) vai consumir 1 credito por uso.
-    - a cota e por BOX, nao por coach — o modelo vive no TENANT_APP student_app, entao o
-      isolamento por box ja vem do schema (sem precisar de FK pra Box).
-    - um "periodo" e um mes-calendario (dia 1 a dia 1 do mes seguinte); cada mes tem sua
-      propria linha, criada sob demanda (get_or_create_current_ledger) — reset automatico,
-      sem job agendado.
 
-    Pontos criticos:
-    - free_credits_used nunca ultrapassa free_credits_total (consumo checa antes de gastar).
-    - purchased_credits_available e alimentado pelo webhook de pagamento avulso (Fase 2,
-      ainda nao implementada) — fica zerado ate la, sem quebrar nada.
-    - consumo deve rodar dentro de transaction.atomic + select_for_update (ver
-      operations/services/wod_generation_credits.py) pra nao dar credito duplo sob
-      concorrencia (dois cliques quase simultaneos no botao).
-    """
+class StudentJourneyMilestone(TimeStampedModel):
+    """PII-free, tenant-local first facts for versioned activation cohorts."""
 
-    period_start = models.DateField(unique=True)
-    free_credits_total = models.PositiveSmallIntegerField(default=2)
-    free_credits_used = models.PositiveSmallIntegerField(default=0)
-    purchased_credits_available = models.PositiveSmallIntegerField(default=0)
+    idempotency_key = models.CharField(max_length=64, unique=True)
+    journey = models.CharField(max_length=32, blank=True)
+    milestone = models.CharField(max_length=40)
+    subject_kind = models.CharField(max_length=24)
+    subject_key = models.CharField(max_length=100)
+    cohort_kind = models.CharField(max_length=24)
+    cohort_key = models.CharField(max_length=100)
+    # StudentIdentity lives in public; keep only its opaque numeric ID here.
+    identity_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    occurred_at = models.DateTimeField(db_index=True)
+    timezone_name = models.CharField(max_length=64)
+    contract_version = models.PositiveSmallIntegerField(default=1)
 
     class Meta:
-        verbose_name = 'Cota de Geracao de Treino (Haiku)'
-        verbose_name_plural = 'Cotas de Geracao de Treino (Haiku)'
-        ordering = ['-period_start']
-
-    @property
-    def free_credits_remaining(self):
-        return max(0, self.free_credits_total - self.free_credits_used)
-
-    @property
-    def credits_remaining(self):
-        return self.free_credits_remaining + self.purchased_credits_available
+        ordering = ['occurred_at', 'id']
+        indexes = [
+            models.Index(fields=['journey', 'milestone', 'occurred_at'], name='journey_mile_time_idx'),
+            models.Index(fields=['journey', 'cohort_kind', 'cohort_key'], name='journey_cohort_key_idx'),
+            models.Index(fields=['identity_id', 'milestone', 'occurred_at'], name='journey_identity_mile_idx'),
+        ]
 
     def __str__(self):
-        return f'Creditos {self.period_start:%m/%Y}: {self.credits_remaining} restantes'
+        return f'{self.journey}:{self.milestone}:{self.subject_kind}:{self.subject_key}'

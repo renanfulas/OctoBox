@@ -21,6 +21,9 @@ from finance.model_definitions import (
     MembershipPlan,
     Payment,
     PaymentMethod,
+    PaymentNotificationDelivery,
+    PaymentNotificationDeliveryEvent,
+    PaymentNotificationDeliveryStatus,
     PaymentStatus,
 )
 
@@ -33,5 +36,8 @@ __all__ = [
     'MembershipPlan',
     'Payment',
     'PaymentMethod',
+    'PaymentNotificationDelivery',
+    'PaymentNotificationDeliveryEvent',
+    'PaymentNotificationDeliveryStatus',
     'PaymentStatus',
 ]

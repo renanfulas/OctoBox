@@ -23,6 +23,7 @@
     fixed_kg: 'Carga definida pelo profissional',
     percent_of_top: 'Aproximação calculada pela série principal',
     percent_of_rm: 'Calculada pelo seu RM',
+    percent_range_of_rm: 'Calculada pela faixa do seu RM',
     suggested_top: 'Referência para a série principal',
   };
   var numberFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
@@ -67,10 +68,12 @@
     return label + ' ' + ordinal;
   }
 
+  function repWord(n) { return Number(n) === 1 ? 'rep' : 'reps'; }
+
   function repsText(series) {
     if (!series || series.reps == null) return '';
     return series.reps_max != null && series.reps_max !== series.reps
-      ? series.reps + '–' + series.reps_max + ' reps' : series.reps + ' reps';
+      ? series.reps + '–' + series.reps_max + ' reps' : series.reps + ' ' + repWord(series.reps);
   }
 
   /* Isometria (prancha): a série é medida em segundos. */
@@ -144,7 +147,7 @@
     if (movement.allowLoad && draft.weight != null && draft.reps != null) {
       return 'Registrar ' + decimal(draft.weight) + ' kg × ' + draft.reps;
     }
-    if (draft.reps != null) return 'Registrar ' + draft.reps + ' reps';
+    if (draft.reps != null) return 'Registrar ' + draft.reps + ' ' + repWord(draft.reps);
     if (movement.allowLoad && draft.weight != null && !draft.repsRequired) return 'Registrar ' + kg(draft.weight);
     return 'Registrar série';
   }
@@ -155,7 +158,7 @@
     var reps = toNumber(entry.reps);
     var main = movement.allowLoad && weight !== null
       ? decimal(weight) + ' kg' + (reps !== null ? ' × ' + reps : '')
-      : (reps !== null ? reps + ' reps' : 'Série feita');
+      : (reps !== null ? reps + ' ' + repWord(reps) : 'Série feita');
     var rir = toNumber(entry.rir);
     return main + (withRir !== false && rir !== null ? ' · RIR ' + decimal(rir) : '');
   }
@@ -177,12 +180,16 @@
     return minutes + (minutes > 1 ? ' minutos' : ' minuto') + (rest ? ' e ' + rest + ' segundos' : '');
   }
 
+  // Limites do registro (os mesmos do servidor): carga de 3 dígitos, reps até 300.
+  var MAX_WEIGHT_KG = 999;
+  var MAX_REPS = 300;
+
   function parseWeight(text) {
     var normalized = String(text == null ? '' : text).trim().replace(',', '.');
     if (!normalized) return null;
-    if (!/^\d{1,4}(\.\d{1,2})?$/.test(normalized)) return undefined;
+    if (!/^\d{1,3}(\.\d{1,2})?$/.test(normalized)) return undefined;
     var parsed = Number(normalized);
-    return parsed <= 9999.99 ? parsed : undefined;
+    return parsed <= MAX_WEIGHT_KG ? parsed : undefined;
   }
 
   function parseReps(text) {
@@ -190,12 +197,12 @@
     if (!normalized) return null;
     if (!/^\d{1,3}$/.test(normalized)) return undefined;
     var parsed = Number(normalized);
-    return parsed >= 1 ? parsed : undefined;
+    return parsed >= 1 && parsed <= MAX_REPS ? parsed : undefined;
   }
 
   /* Passo do stepper sem acumular erro de ponto flutuante (2,5 + 2,5 + ...). */
   function stepWeight(value, delta) {
-    return Math.max(0, Math.round((value + delta) * 100) / 100);
+    return Math.min(MAX_WEIGHT_KG, Math.max(0, Math.round((value + delta) * 100) / 100));
   }
 
   /* Tempo digitado em segundos inteiros (1 a 3600). undefined = inválido. */
@@ -275,11 +282,11 @@
   }
 
   window.CurvaGuidedFormat = {
-    ROLE: ROLE, decimal: decimal, kg: kg, setLabel: setLabel, setShortLabel: setShortLabel,
+    ROLE: ROLE, MAX_WEIGHT_KG: MAX_WEIGHT_KG, MAX_REPS: MAX_REPS, decimal: decimal, kg: kg, setLabel: setLabel, setShortLabel: setShortLabel,
     repsText: repsText, metaText: metaText, loadSource: loadSource, weightSource: weightSource,
     ctaText: ctaText, valueText: valueText, rirText: rirText, clock: clock,
     spokenDuration: spokenDuration, parseWeight: parseWeight, parseReps: parseReps,
     stepWeight: stepWeight, loadPlan: loadPlan, whenLabel: whenLabel, anchorFrom: anchorFrom, periodFrom: periodFrom,
-    isTimed: isTimed, seconds: seconds, holdText: holdText, parseSeconds: parseSeconds,
+    isTimed: isTimed, seconds: seconds, holdText: holdText, parseSeconds: parseSeconds, repWord: repWord,
   };
 }());
