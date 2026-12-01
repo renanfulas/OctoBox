@@ -28,6 +28,8 @@ CRITICAL POINTS:
 
 # OctoBox Control
 
+[![merged PRs](https://img.shields.io/github/issues-search?query=repo%3Arenanfulas%2FOctoBox%20is%3Apr%20is%3Amerged&label=merged%20PRs&color=2ea44f)](https://github.com/renanfulas/OctoBox/pulls?q=is%3Apr+is%3Amerged) [![Full Test Suite](https://github.com/renanfulas/OctoBox/actions/workflows/full-test-suite.yml/badge.svg?branch=main)](https://github.com/renanfulas/OctoBox/actions/workflows/full-test-suite.yml) [![Security Scanners](https://github.com/renanfulas/OctoBox/actions/workflows/security-scanners.yml/badge.svg?branch=main)](https://github.com/renanfulas/OctoBox/actions/workflows/security-scanners.yml) [![E2E Nightly](https://github.com/renanfulas/OctoBox/actions/workflows/e2e-nightly.yml/badge.svg?branch=main)](https://github.com/renanfulas/OctoBox/actions/workflows/e2e-nightly.yml)
+
 Official README in English. The Portuguese version is available as an annex in [README.pt-BR.md](README.pt-BR.md).
 
 OctoBox is an operational hub for boxes and gyms that need to move beyond improvised WhatsApp workflows, spreadsheets, and an admin surface that is too raw for day-to-day reality.
