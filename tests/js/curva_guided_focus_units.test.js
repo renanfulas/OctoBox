@@ -78,6 +78,9 @@ test('CTA reflete os dados e a origem da carga explica o valor preenchido', () =
   assert.equal(format.ctaText(mixed, { weight: 62.5, reps: 8 }), 'Registrar 62,5 kg × 8');
   assert.equal(format.ctaText(mixed, { weight: 62.5, reps: null, repsRequired: true }), 'Registrar série');
   assert.equal(format.ctaText({ allowLoad: false }, { weight: null, reps: 12 }), 'Registrar 12 reps');
+  assert.equal(format.ctaText({ allowLoad: false }, { weight: null, reps: 1 }), 'Registrar 1 rep');
+  assert.equal(format.repWord(1), 'rep');
+  assert.equal(format.repWord(0), 'reps');
   assert.equal(format.weightSource(mixed, mixed.series[1], { weight: 60, base: 60 }).text, 'Sugestão da fase · ajuste se precisar');
   const changed = format.weightSource(mixed, mixed.series[1], { weight: 62.5, base: 60 });
   assert.equal(changed.reset, 'Voltar para 60 kg');
@@ -109,6 +112,15 @@ test('validação aceita vírgula e recusa texto parcial ou fração de rep', ()
   assert.equal(format.parseReps('0'), undefined);
   assert.equal(format.stepWeight(0.1, 0.2), 0.3);
   assert.equal(format.stepWeight(2.5, -5), 0);
+  // Limites do registro: carga de até 3 dígitos (999 kg) e até 300 reps.
+  assert.equal(format.parseWeight('999'), 999);
+  assert.equal(format.parseWeight('999,5'), undefined);
+  assert.equal(format.parseWeight('1000'), undefined);
+  assert.equal(format.parseWeight('2500'), undefined);
+  assert.equal(format.parseReps('300'), 300);
+  assert.equal(format.parseReps('301'), undefined);
+  assert.equal(format.stepWeight(997.5, 2.5), 999);
+  assert.equal(format.stepWeight(999, 2.5), 999);
 });
 
 test('relógio e textos de tempo', () => {
