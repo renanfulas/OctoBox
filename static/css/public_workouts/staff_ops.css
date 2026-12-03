@@ -98,6 +98,7 @@ body.curva-ops{min-height:100vh;margin:0;background:radial-gradient(circle at 82
 .curva-ops-hero p{margin:0;color:var(--curve-muted)}
 
 .curva-ops-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:24px}
+.curva-ops-stats.has-five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .curva-ops-stat{border:1px solid var(--curve-border);border-radius:16px;background:rgba(16,24,42,.82);padding:16px 18px}
 .curva-ops-stat span{display:block;color:var(--curve-muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.08em}
 .curva-ops-stat strong{display:block;margin-top:6px;font-size:1.6rem}
@@ -126,7 +127,7 @@ body.curva-ops{min-height:100vh;margin:0;background:radial-gradient(circle at 82
 .curva-ops-pagination a{color:var(--curve-cyan);text-decoration:none;font-weight:700}
 
 @media (max-width:720px){
-  .curva-ops-stats{grid-template-columns:repeat(2,1fr)}
+  .curva-ops-stats,.curva-ops-stats.has-five{grid-template-columns:repeat(2,1fr)}
   .curva-ops-topbar{align-items:flex-start}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
