@@ -5,6 +5,7 @@ from copy import deepcopy
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from public_workouts.guided_draft import prepare_guided_payload
 from public_workouts.models import (
@@ -63,6 +64,12 @@ class ProgramRevisionTests(TestCase):
         self.assertTrue(self.original.is_active)
         self.assertEqual(self.original.payload, original_payload)
         self.assertEqual(PublicWorkoutProgram.objects.count(), 1)
+
+    def test_revision_starts_a_new_block_today(self):
+        draft, _, _ = create_guided_revision_draft(subscription_id=self.subscription.pk)
+
+        self.assertEqual(draft.payload['started_on'], timezone.localdate().isoformat())
+        self.assertNotEqual(self.original.payload['started_on'], draft.payload['started_on'])
 
     def test_revision_keeps_training_restrictions_visible_to_reviewer(self):
         save_training_profile(

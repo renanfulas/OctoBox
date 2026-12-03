@@ -551,6 +551,9 @@ def publish_program(*, slug: str, payload: dict) -> PublicWorkoutProgram:
                     'curva_publication_without_work_item content_type=program content_id=%s subscription_id=%s',
                     program.pk, subscription.pk,
                 )
+            from public_workouts.operations import complete_block_renewal_work_items
+
+            complete_block_renewal_work_items(subscription=subscription, published_program=program)
             from public_workouts.acquisition import record_funnel_event
             from public_workouts.models import PublicWorkoutAcquisitionSession
             from public_workouts.outbox import TOPIC_PROGRAM_READY, enqueue_outbox

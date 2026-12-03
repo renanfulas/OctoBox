@@ -9,6 +9,7 @@ from public_workouts.models import (
     PublicWorkoutNutritionProfile,
     PublicWorkoutProfessional,
     PublicWorkoutProfessionalRole,
+    PublicWorkoutSubscription,
     PublicWorkoutSubscriptionStatus,
     PublicWorkoutTier,
     PublicWorkoutTrainingExperience,
@@ -19,7 +20,13 @@ from public_workouts.models import (
     PublicWorkoutWorkItemStatus,
     PublicWorkoutWorkItemType,
 )
-from public_workouts.operations import ensure_required_work_items, transition_work_item
+from public_workouts.operations import (
+    ensure_block_renewal_work_items,
+    ensure_required_work_items,
+    transition_work_item,
+)
+from public_workouts.schema import build_example_payload
+from public_workouts.services import publish_program
 
 
 @override_settings(PUBLIC_WORKOUT_OPERATIONS_ENABLED=True)
@@ -132,3 +139,91 @@ class PublicWorkoutOperationsTests(TestCase):
             ensure_required_work_items(self.subscription.pk)
 
         self.assertFalse(PublicWorkoutWorkItem.objects.exists())
+
+
+def _payload_ending_in(days: int, *, weeks: int = 4) -> dict:
+    """Payload cuja 1a volta do bloco acaba (comeca a repetir) em `days` dias."""
+    payload = build_example_payload()
+    payload['weeks'] = weeks
+    payload['started_on'] = (timezone.localdate() + timedelta(days=days - 7 * weeks)).isoformat()
+    return payload
+
+
+@override_settings(PUBLIC_WORKOUT_OPERATIONS_ENABLED=True)
+class PublicWorkoutBlockRenewalTests(TestCase):
+    """Fim de bloco abre "montar o próximo bloco" para TODOS os tiers."""
+
+    def setUp(self):
+        PublicWorkoutProfessional.objects.update(is_active=False)
+        self.trainer = PublicWorkoutProfessional.objects.create(
+            name='Treinador', role=PublicWorkoutProfessionalRole.TREINO,
+            registration_council='CREF', registration_number='1',
+        )
+
+    def _student(self, slug, *, tier=PublicWorkoutTier.ESSENCIAL, ends_in=3,
+                 status=PublicWorkoutSubscriptionStatus.ACTIVE):
+        account = PublicWorkoutAccount.objects.create(email=f'{slug}@example.com')
+        subscription = PublicWorkoutSubscription.objects.create(
+            account=account, plan_slug=slug, tier=tier, status=status,
+        )
+        program = publish_program(slug=slug, payload=_payload_ending_in(ends_in))
+        return subscription, program
+
+    def _block_items(self):
+        return PublicWorkoutWorkItem.objects.filter(cycle_key__startswith='block-')
+
+    def test_opens_one_item_per_tier_in_the_last_week(self):
+        students = [
+            self._student(f'aluno-{tier}', tier=tier)
+            for tier in (PublicWorkoutTier.ESSENCIAL, PublicWorkoutTier.COMPLETO, PublicWorkoutTier.PREMIUM)
+        ]
+
+        created = ensure_block_renewal_work_items()
+
+        self.assertEqual(len(created), 3)
+        for subscription, program in students:
+            item = self._block_items().get(subscription=subscription)
+            self.assertEqual(item.item_type, PublicWorkoutWorkItemType.TRAINING_REVIEW)
+            self.assertEqual(item.cycle_key, f'block-{program.pk}')
+            self.assertEqual(item.assigned_to, self.trainer)
+            self.assertEqual(timezone.localtime(item.due_at).date(), timezone.localdate() + timedelta(days=3))
+
+    def test_repeating_block_also_opens_item(self):
+        self._student('repetindo', ends_in=-20)
+
+        self.assertEqual(len(ensure_block_renewal_work_items()), 1)
+
+    def test_block_far_from_end_opens_nothing(self):
+        self._student('comecando', ends_in=20)
+
+        self.assertEqual(ensure_block_renewal_work_items(), [])
+
+    def test_inactive_subscription_opens_nothing(self):
+        self._student('suspenso', status=PublicWorkoutSubscriptionStatus.PAST_DUE)
+
+        self.assertEqual(ensure_block_renewal_work_items(), [])
+
+    def test_reconciliation_is_idempotent(self):
+        self._student('idempotente')
+
+        ensure_block_renewal_work_items()
+        ensure_block_renewal_work_items()
+
+        self.assertEqual(self._block_items().count(), 1)
+
+    def test_flag_off_opens_nothing(self):
+        self._student('flag')
+
+        with self.settings(PUBLIC_WORKOUT_OPERATIONS_ENABLED=False):
+            self.assertEqual(ensure_block_renewal_work_items(), [])
+
+    def test_publishing_new_version_closes_item_and_restarts_block(self):
+        subscription, _ = self._student('renovado')
+        ensure_block_renewal_work_items()
+
+        new_payload = _payload_ending_in(28)  # bloco novo de 4 semanas comecando hoje
+        publish_program(slug='renovado', payload=new_payload)
+
+        item = self._block_items().get(subscription=subscription)
+        self.assertEqual(item.status, PublicWorkoutWorkItemStatus.DONE)
+        self.assertEqual(ensure_block_renewal_work_items(), [])

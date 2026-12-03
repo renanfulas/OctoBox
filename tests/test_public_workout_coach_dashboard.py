@@ -178,6 +178,20 @@ class CoachStudentRosterRiskTests(TestCase):
         self.assertContains(response, 'Ninguém em alto risco agora.')
         self.assertContains(response, 'Ninguém de olho agora.')
 
+    def test_block_repeating_without_new_version_surfaces_reason_and_count(self):
+        account, _sub = _make_active_subscription('bloco@example.com', plan_slug='bloco')
+        _log_weight(account, movement_slug='squat', weight_kg=100, performed_on=date.today(), key_suffix='a')
+        payload = build_example_payload()  # 4 semanas
+        payload['started_on'] = (timezone.localdate() - timedelta(days=28 + 20)).isoformat()
+        publish_program(slug='bloco', payload=payload)
+
+        response = self._get_roster()
+
+        self.assertEqual(response.context['risk_summary']['block_due'], 1)
+        self.assertEqual(response.context['risk_summary']['high'], 1)
+        self.assertContains(response, 'repetindo o bloco há 20 dia(s) sem versão nova')
+        self.assertContains(response, 'Bloco pede versão nova')
+
     def test_past_due_subscription_is_always_high_risk(self):
         _account, subscription = _make_active_subscription('atrasado@example.com', plan_slug='atrasado')
         subscription.status = PublicWorkoutSubscriptionStatus.PAST_DUE

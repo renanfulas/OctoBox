@@ -20,6 +20,10 @@ PONTOS CRITICOS:
 - `high` nunca é rebaixado por um sinal `medium` que apareça depois (ver
   ordem das checagens) -- pagamento com problema ou sumiço prolongado
   sempre vencem "so' renovando em breve".
+- Fim de BLOCO (programa) e renovacao de ASSINATURA sao sinais diferentes:
+  o programa nunca expira, ele cicla ate sair versao nova
+  (periodization.block_position). Aluno pagando em dia pode estar
+  repetindo o mesmo bloco ha semanas -- e isso o treinador precisa ver.
 """
 
 from __future__ import annotations
@@ -29,6 +33,10 @@ from dataclasses import dataclass, field
 STALE_TRAINING_DAYS = 10
 FADING_TRAINING_DAYS = 5
 RENEWAL_SOON_DAYS = 7
+# Bloco: a ultima semana ja pede o proximo bloco (a fila abre o trabalho
+# nessa janela). Repetindo alem de BLOCK_REPEATING_HIGH_DAYS vira alto risco.
+BLOCK_ENDING_SOON_DAYS = 7
+BLOCK_REPEATING_HIGH_DAYS = 14
 
 _PROBLEM_SUBSCRIPTION_STATUSES = ('past_due', 'suspended')
 
@@ -53,6 +61,7 @@ def compute_student_risk(
     tracked_movement_count: int,
     subscription_status: str,
     days_until_renewal: int | None,
+    days_until_block_end: int | None = None,
 ) -> StudentRiskSignal:
     """Classifica UM aluno. Todo argumento já vem calculado por quem chama
     (build_weekly_review, roster) -- esta função só decide o que os
@@ -93,8 +102,28 @@ def compute_student_risk(
         reasons.append(f'renovação em {days_until_renewal} dia(s)')
         medium = True  # nunca sobrescreve high, ver docstring do modulo
 
-    level = 'high' if high else ('medium' if medium else 'healthy')
+    # `days_until_block_end` = dias ate o bloco comecar a se repetir
+    # (BlockPosition.days_until_end): > 0 ainda na 1a volta, <= 0 repetindo.
+    if days_until_block_end is not None:
+        if 0 < days_until_block_end <= BLOCK_ENDING_SOON_DAYS:
+            reasons.append(f'bloco acaba em {days_until_block_end} dia(s)')
+            medium = True
+        elif days_until_block_end == 0:
+            reasons.append('bloco recomeçou hoje sem versão nova')
+            medium = True
+        elif days_until_block_end < 0:
+            repeating_days = -days_until_block_end
+            reasons.append(f'repetindo o bloco há {repeating_days} dia(s) sem versão nova')
+            if repeating_days > BLOCK_REPEATING_HIGH_DAYS:
+                high = True
+            else:
+                medium = True
+
+    level ='high' if high else ('medium' if medium else 'healthy')
     return StudentRiskSignal(level=level, reasons=reasons)
 
 
-__all__ = ['STALE_TRAINING_DAYS', 'FADING_TRAINING_DAYS', 'RENEWAL_SOON_DAYS', 'StudentRiskSignal', 'compute_student_risk']
+__all__ = [
+    'BLOCK_ENDING_SOON_DAYS', 'BLOCK_REPEATING_HIGH_DAYS', 'FADING_TRAINING_DAYS', 'RENEWAL_SOON_DAYS',
+    'STALE_TRAINING_DAYS', 'StudentRiskSignal', 'compute_student_risk',
+]

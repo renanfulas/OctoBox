@@ -1,6 +1,7 @@
 """Revisão de programa ativo em rascunho separado e aprovado pelo treinador."""
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from . import schema
 from .guided_draft import prepare_guided_payload
@@ -35,6 +36,11 @@ def create_guided_revision_draft(*, subscription_id: int):
         if program is None:
             raise ProgramRevisionError('Não há programa ativo para revisar neste slug.')
         payload, prepared, unresolved = prepare_guided_payload(program.payload)
+        # Revisão = bloco NOVO: a contagem "Semana N de M" (e a fila de
+        # renovação, periodization.block_position) recomeça hoje. Copiar o
+        # `started_on` antigo publicaria a v2 já no meio/repetição do ciclo.
+        # Mesmo default da geração por IA; o revisor pode ajustar no rascunho.
+        payload['started_on'] = timezone.localdate().isoformat()
         errors = schema.validate_payload(payload)
         if errors:
             raise ProgramRevisionError('Propostas inválidas; revise a prescrição original antes de copiar.')

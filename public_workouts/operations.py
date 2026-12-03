@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -235,7 +235,91 @@ def ensure_recurring_review_work_items(*, now=None) -> list[PublicWorkoutWorkIte
     return created_items
 
 
+BLOCK_RENEWAL_CYCLE_PREFIX = 'block-'
+
+
+def block_renewal_cycle_key(program) -> str:
+    """Um item de renovação por VERSÃO publicada: publicar v2 abre o próximo."""
+    return f'{BLOCK_RENEWAL_CYCLE_PREFIX}{program.pk}'
+
+
+def ensure_block_renewal_work_items(*, now=None) -> list[PublicWorkoutWorkItem]:
+    """Abre "montar o próximo bloco" quando o bloco ativo entra na última
+    semana — ou já está se repetindo — para TODOS os tiers.
+
+    O programa nunca expira: `periodization.block_position` cicla até sair
+    versão nova. Sem esta fila o aluno repete o mesmo bloco em silêncio.
+    Reusa TRAINING_REVIEW (já conta na capacidade do treinador) e se
+    distingue da revisão semanal Premium pelo `cycle_key` `block-<program>`.
+    Nada aqui aparece para o aluno.
+    """
+    if not operations_enabled():
+        return []
+    from .periodization import block_position
+    from .risk_signals import BLOCK_ENDING_SOON_DAYS
+
+    now = now or timezone.now()
+    today = timezone.localdate(now)
+    subscriptions = list(
+        PublicWorkoutSubscription.objects.filter(
+            status=PublicWorkoutSubscriptionStatus.ACTIVE, plan_slug__isnull=False,
+        ).exclude(plan_slug='').select_related('account')
+    )
+    programs_by_slug = {
+        program.slug: program
+        for program in PublicWorkoutProgram.objects.filter(
+            is_active=True, slug__in={subscription.plan_slug for subscription in subscriptions},
+        )
+    }
+    created_items = []
+    for subscription in subscriptions:
+        program = programs_by_slug.get(subscription.plan_slug)
+        if program is None:
+            continue
+        position = block_position(program.payload, today=today)
+        if position is None or position.days_until_end > BLOCK_ENDING_SOON_DAYS:
+            continue
+        policy = get_tier_service_policy(subscription.tier)
+        due_at = timezone.make_aware(datetime.combine(position.ends_on, time.min))
+        item, created = PublicWorkoutWorkItem.objects.get_or_create(
+            subscription=subscription,
+            item_type=PublicWorkoutWorkItemType.TRAINING_REVIEW,
+            cycle_key=block_renewal_cycle_key(program),
+            defaults={
+                'account': subscription.account,
+                'priority': policy.priority,
+                # Montar o próximo bloco custa parecido com montar o primeiro.
+                'estimated_effort_minutes': policy.training_initial_effort_minutes,
+                'assigned_to': _professional_for(PublicWorkoutProfessionalRole.TREINO),
+                'due_at': due_at,
+            },
+        )
+        if created:
+            created_items.append(item)
+            logger.info(
+                'curva_block_renewal_item_created item_id=%s subscription_id=%s program_id=%s due_at=%s',
+                item.pk, subscription.pk, program.pk, item.due_at.isoformat(),
+            )
+    return created_items
+
+
+def complete_block_renewal_work_items(*, subscription, published_program) -> int:
+    """Publicou versão nova: o trabalho de renovação das versões anteriores
+    está feito. Roda mesmo com a flag desligada — só fecha o que existe."""
+    count = 0
+    for item_id in PublicWorkoutWorkItem.objects.filter(
+        subscription=subscription,
+        item_type=PublicWorkoutWorkItemType.TRAINING_REVIEW,
+        cycle_key__startswith=BLOCK_RENEWAL_CYCLE_PREFIX,
+        status__in=_ACTIVE_ITEM_STATUSES,
+    ).exclude(cycle_key=block_renewal_cycle_key(published_program)).values_list('id', flat=True):
+        transition_work_item(item_id, to_status=PublicWorkoutWorkItemStatus.DONE)
+        count += 1
+    return count
+
+
 __all__ = [
-    'cancel_open_work_items', 'complete_onboarding_work_item',
+    'block_renewal_cycle_key', 'cancel_open_work_items', 'complete_block_renewal_work_items',
+    'complete_onboarding_work_item', 'ensure_block_renewal_work_items',
     'ensure_recurring_review_work_items', 'ensure_required_work_items', 'transition_work_item',
 ]

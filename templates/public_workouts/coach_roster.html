@@ -25,11 +25,12 @@
     <p>{{ hero.copy }}</p>
   </section>
 
-  <section class="curva-ops-stats" aria-label="Resumo de risco">
+  <section class="curva-ops-stats has-five" aria-label="Resumo de risco">
     <article class="curva-ops-stat is-danger"><span>Alto risco</span><strong>{{ risk_summary.high }}</strong></article>
     <article class="curva-ops-stat is-warning"><span>De olho</span><strong>{{ risk_summary.medium }}</strong></article>
     <article class="curva-ops-stat is-success"><span>Indo bem</span><strong>{{ risk_summary.healthy }}</strong></article>
-    <article class="curva-ops-stat"><span>Renovando em 7 dias</span><strong>{{ risk_summary.renewing_soon }}</strong></article>
+    <article class="curva-ops-stat"><span>Pagamento renova em 7 dias</span><strong>{{ risk_summary.renewing_soon }}</strong></article>
+    <article class="curva-ops-stat is-warning"><span>Bloco pede versão nova</span><strong>{{ risk_summary.block_due }}</strong></article>
   </section>
 
   <section class="curva-risk-radar" aria-label="Quem precisa de atenção agora">

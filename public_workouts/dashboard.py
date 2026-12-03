@@ -35,6 +35,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from .periodization import block_position
+
 _WEEKDAY_ORDER = ('seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom')
 _WEEKDAY_LABELS = {
     'seg': 'Seg', 'ter': 'Ter', 'qua': 'Qua', 'qui': 'Qui',
@@ -179,18 +181,11 @@ def build_program_week_progress(*, payload: dict, today: date | None = None) -> 
     do mesociclo — o mesmo "Semana N de M" do banner de fase do Treino; sem
     ele, `weeks` do programa. `None` sem data/total válidos ou antes do início.
     """
-    periodization_weeks = (payload.get('periodization') or {}).get('weeks') or ()
-    total = len(periodization_weeks) or payload.get('weeks') or 0
-    started_raw = payload.get('started_on')
-    try:
-        started_on = started_raw if isinstance(started_raw, date) else date.fromisoformat(started_raw or '')
-    except (TypeError, ValueError):
-        return None
-    today = today or date.today()
-    if total < 1 or today < started_on:
+    position = block_position(payload, today=today)
+    if position is None:
         return None
 
-    current = ((today - started_on).days // 7) % total + 1
+    current, total = position.week, position.total
     segments = (
         ['done'] * (current - 1) + ['now'] + ['next'] * (total - current)
         if total <= _CYCLE_BAR_MAX_WEEKS else []

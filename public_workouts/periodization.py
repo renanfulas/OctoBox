@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 
 @dataclass(frozen=True)
@@ -242,6 +242,50 @@ def current_phase_profile(payload: dict, *, today: date | None = None) -> PhaseP
     return None
 
 
+@dataclass(frozen=True)
+class BlockPosition:
+    """Onde o aluno está no bloco publicado ("Semana 3 de 8").
+
+    `ends_on` é o dia em que a 1ª volta acaba e o bloco começa a se REPETIR
+    (o programa cicla até sair versão nova — nunca expira). Por isso
+    `days_until_end` <= 0 quer dizer "repetindo há N dias sem versão nova".
+    """
+
+    week: int
+    total: int
+    started_on: date
+    ends_on: date
+    days_until_end: int
+
+
+def block_position(payload: dict | None, *, today: date | None = None) -> BlockPosition | None:
+    """Mesma conta do "Semana N de M" da Início (`dashboard.py`): total =
+    `len(periodization.weeks)` ou, sem ela, `weeks` do programa. Fonte única
+    pra tela do aluno, roster e fila do treinador nunca discordarem.
+    `None` sem data/total válidos ou antes do início."""
+    if not payload:
+        return None
+    periodization_weeks = (payload.get('periodization') or {}).get('weeks') or ()
+    total = len(periodization_weeks) or payload.get('weeks') or 0
+    started_raw = payload.get('started_on')
+    try:
+        started_on = started_raw if isinstance(started_raw, date) else date.fromisoformat(started_raw or '')
+    except (TypeError, ValueError):
+        return None
+    today = today or date.today()
+    if not isinstance(total, int) or total < 1 or today < started_on:
+        return None
+
+    ends_on = started_on + timedelta(days=7 * total)
+    return BlockPosition(
+        week=((today - started_on).days // 7) % total + 1,
+        total=total,
+        started_on=started_on,
+        ends_on=ends_on,
+        days_until_end=(ends_on - today).days,
+    )
+
+
 def build_chart_points_from_weeks(weeks: list[dict], payload: dict | None = None) -> list[dict]:
     """`periodization.weeks` (canônico) -> pontos do gráfico no MESMO
     formato que `periodization.chart` (legado) já usa -- o markup do
@@ -362,7 +406,9 @@ def suggest_progressive_load_kg(
 __all__ = [
     'PHASE_PROFILES',
     'PHASE_TYPE_KEYS',
+    'BlockPosition',
     'PhaseProfile',
+    'block_position',
     'build_chart_points_from_weeks',
     'coach_week_reps',
     'current_phase_profile',
