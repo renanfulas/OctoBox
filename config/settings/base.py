@@ -651,6 +651,9 @@ PUBLIC_WORKOUT_LEGACY_TEMPLATE_SLUGS = frozenset(filter(None, env_str('PUBLIC_WO
 PUBLIC_WORKOUT_STAFF_ALERT_EMAILS = env_list(
     'PUBLIC_WORKOUT_STAFF_ALERT_EMAILS', 'renanfulas@outlook.com,giovannafontesrios@outlook.com'
 )
+# Relatório semanal do agente sobre o analytics (public_workouts/owner_report.py).
+CURVA_OWNER_REPORT_EMAILS = env_list('CURVA_OWNER_REPORT_EMAILS', 'renanfulas@outlook.com')
+CURVA_OWNER_REPORT_MODEL = env_str('CURVA_OWNER_REPORT_MODEL', 'claude-opus-5-5')
 # Login proprio da area interna do Curva (public_workouts/staff_auth.py e
 # o cockpit de analytics em student_identity/public_workout_views.py) —
 # NAO e o login de staff do OctoBox (access/, Membership por Box): o

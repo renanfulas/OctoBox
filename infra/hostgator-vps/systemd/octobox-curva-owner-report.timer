@@ -1,0 +1,11 @@
+[Unit]
+Description=Send the Curva owner report every Monday morning
+
+[Timer]
+# Horario do relogio do servidor. Segunda cedo: a semana anterior fechada.
+OnCalendar=Mon *-*-* 07:00:00
+Persistent=true
+Unit=octobox-curva-owner-report.service
+
+[Install]
+WantedBy=timers.target
