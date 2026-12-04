@@ -143,3 +143,258 @@ test('pré-cache: só as cargas, reps e descansos da prescrição, mais as fixas
   assert.ok(!urls.includes('load__kg60.mp3') && !urls.includes('set_reps__r10.mp3'), 'cargas de outros treinos ficam fora');
   assert.ok(urls.includes('workout_start__v1.mp3'));
 });
+
+/* ---------- contagem intra-série (top set e AMRAP) ---------- */
+const countIds = ['count_setup_top__v1', 'count_setup_max__v1', 'count_go__v1', 'count_push__v1', 'count_done_top__v1'];
+for (let n = 1; n <= 30; n += 1) {
+  for (let v = 1; v <= 4; v += 1) countIds.push(`count__r${n}_v${v}`);
+  for (let v = 1; v <= 3; v += 1) countIds.push(`count_beyond__r${n}_v${v}`);
+  ['count_half', 'count_left2', 'count_left1', 'count_last', 'count_goal', 'count_safety', 'count_stop']
+    .forEach((event) => countIds.push(`${event}__r${n}`));
+}
+const countManifest = {
+  beep: 'bip.mp3', tick: 'tick.mp3', go: 'go.mp3',
+  clips: Object.fromEntries(ids.concat(countIds).map((id) => [id, { file: `${id}.mp3` }])),
+};
+
+// Relógio virtual: wait(ms) avança o tempo; o áudio "toca" na hora em que é chamado.
+function countFixture() {
+  let clock = 0;
+  const played = [];
+  const voice = Voice.create({
+    manifest: countManifest, baseUrl: '/a/',
+    audio: { play: (url) => { played.push({ id: url.replace('/a/', '').replace('.mp3', ''), at: clock }); return Promise.resolve(); }, unlock() {}, stop() {} },
+    storage: { getItem: () => 'on', setItem() {} },
+    // Espera longa (o ritmo) vira um tique do event loop, como um timer de verdade;
+    // a folga entre falas (< 300 ms) resolve na hora, e a fila de áudio anda antes.
+    wait: (ms) => { clock += ms; return ms >= 300 ? new Promise((resolve) => setImmediate(resolve)) : Promise.resolve(); },
+    now: () => clock,
+  });
+  return { voice, played, ids: () => played.map((p) => p.id) };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const plan = (series) => Voice.countPlan(countManifest, step(series));
+
+test('contagem só na top set com meta e na AMRAP; nunca em isometria ou preparatória', () => {
+  assert.equal(Voice.countMode(step({ stage: 'top', reps: 8 })), 'top');
+  assert.equal(Voice.countMode(step({ stage: 'top', reps: null })), null);
+  assert.equal(Voice.countMode(step({ stage: 'max', reps: null })), 'max');
+  assert.equal(Voice.countMode(step({ stage: 'plain', reps: 8, amrap: true })), 'max');
+  assert.equal(Voice.countMode(step({ stage: 'prep', reps: 10 })), null);
+  assert.equal(Voice.countMode(step({ stage: 'top', reps: 8, hold_seconds: 30 })), null);
+});
+
+test('top set de 8: ritmo, metade, faltam duas, falta uma e a última mais lenta', () => {
+  const p = plan({ stage: 'top', reps: 8, reps_max: 8 });
+  assert.deepEqual([...p.reps.map((r) => r.id)], [
+    'count__r1_v1', 'count__r2_v2', 'count__r3_v3', 'count_half__r4', 'count__r5_v4',
+    'count_left2__r6', 'count_left1__r7', 'count_last__r8',
+  ]);
+  assert.deepEqual([...p.reps.map((r) => r.endMs)], [3000, 6000, 9000, 12000, 15000, 18000, 21500, 25500]);
+  assert.equal(p.reps[7].pushMs, 23500, '"sobe, sobe" no fundo da última');
+});
+
+test('top set com faixa (8-10) conta até o topo da faixa', () => {
+  const p = plan({ stage: 'top', reps: 8, reps_max: 10 });
+  assert.equal(p.reps.length, 10);
+  assert.equal(p.reps[9].id, 'count_last__r10');
+});
+
+test('AMRAP com meta 8: meta batida, aviso de técnica e incentivo até 30, cada vez mais lento', () => {
+  const p = plan({ stage: 'max', reps: 8 });
+  assert.deepEqual([...p.reps.slice(5, 13).map((r) => r.id)], [
+    'count_left2__r6', 'count_left1__r7', 'count_goal__r8', 'count_safety__r9',
+    'count_beyond__r10_v1', 'count_beyond__r11_v2', 'count_beyond__r12_v3', 'count_beyond__r13_v1',
+  ]);
+  assert.equal(p.reps.length, 30);
+  const durations = [...p.reps].map((r, i) => r.endMs - (i ? p.reps[i - 1].endMs : 0));
+  assert.deepEqual(durations.slice(6, 13), [3000, 3500, 4000, 4000, 4500, 5000, 5000]);
+});
+
+test('AMRAP sem meta: conta o ritmo e vira incentivo depois da 5ª', () => {
+  const p = plan({ stage: 'max', reps: null });
+  assert.deepEqual([...p.reps.slice(3, 7).map((r) => r.id)],
+    ['count__r4_v4', 'count__r5_v1', 'count_safety__r6', 'count_beyond__r7_v1']);
+});
+
+test('contar comigo na top set: preparo, 3-2-1, contagem no ritmo e fechamento; preenche as reps', async () => {
+  const { voice, played, ids } = countFixture();
+  const reps = [];
+  let done = null;
+  await voice.countStart(step({ stage: 'top', reps: 3 }), { onRep: (n) => reps.push(n), onDone: (n) => { done = n; } });
+  await settle();
+  assert.deepEqual(ids(), ['bip', 'count_setup_top__v1', 'tick', 'tick', 'tick', 'go', 'count_go__v1',
+    'count__r1_v1', 'count_left1__r2', 'count_push__v1', 'count_last__r3', 'count_done_top__v1']);
+  assert.deepEqual(reps, [1, 2, 3]);
+  assert.equal(done, 3);
+  const at = (id) => played.find((p) => p.id === id).at;
+  // Rep 1 termina 3 s depois do "valendo"; a 2ª (falta uma) leva 3,5 s.
+  assert.equal(at('count__r1_v1') - at('go'), 2900);
+  assert.equal(at('count_left1__r2') - at('count__r1_v1'), 3500);
+  assert.equal(voice.counting(), false);
+});
+
+test('"Parei" na AMRAP para a contagem, devolve as reps contadas e fala o fechamento', async () => {
+  const { voice, ids } = countFixture();
+  let stopped = null;
+  const running = voice.countStart(step({ stage: 'max', reps: 8 }), {
+    onRep: (n) => { if (n === 12) stopped = voice.countStop(); },
+  });
+  await running;
+  await settle();
+  assert.equal(stopped, 12);
+  // "Parei" corta a fala em andamento (o incentivo da 12) e vai direto ao fechamento.
+  assert.deepEqual(ids().slice(-3), ['count_beyond__r10_v1', 'count_beyond__r11_v2', 'count_stop__r12']);
+  assert.equal(voice.counting(), false);
+});
+
+test('registrar a série no meio da contagem cala a contagem', async () => {
+  const { voice, ids } = countFixture();
+  const top = step({ stage: 'top', reps: 8 });
+  await voice.countStart(top, { onRep: (n) => { if (n === 2) voice.setRecorded({ step: top, next: null }); } });
+  await settle();
+  assert.ok(!ids().includes('count__r3_v3'));
+  assert.equal(ids().at(-1), 'set_logged__v1');
+});
+
+test('contar comigo com outra fala tocando: corta a fala e só começa o 3-2-1 depois do preparo', async () => {
+  // Regressão (navegador, 2026-11-16): com a fila ocupada, o preparo resolvia na
+  // hora, o 3-2-1 entrava na fila atrás do anúncio e o áudio atrasava a contagem.
+  let clock = 0;
+  let hanging = null;
+  const played = [];
+  const voice = Voice.create({
+    manifest: countManifest, baseUrl: '/a/',
+    audio: {
+      play: (url) => {
+        const id = url.replace('/a/', '').replace('.mp3', '');
+        played.push(id);
+        // "Série registrada" só termina quando alguém para o player.
+        return id === 'set_logged__v1' ? new Promise((resolve) => { hanging = resolve; }) : Promise.resolve();
+      },
+      unlock() {},
+      stop() { if (hanging) { hanging(); hanging = null; } },
+    },
+    storage: { getItem: () => 'on', setItem() {} },
+    wait: (ms) => { clock += ms; return ms >= 300 ? new Promise((resolve) => setImmediate(resolve)) : Promise.resolve(); },
+    now: () => clock,
+  });
+  const top = step({ stage: 'top', reps: 3 });
+  voice.setRecorded({ step: top, next: null });
+  await settle();
+  await voice.countStart(top, {});
+  await settle();
+  assert.deepEqual(played, ['bip', 'set_logged__v1', 'bip', 'count_setup_top__v1', 'tick', 'tick', 'tick', 'go',
+    'count_go__v1', 'count__r1_v1', 'count_left1__r2', 'count_push__v1', 'count_last__r3', 'count_done_top__v1']);
+});
+
+test('fala cortada no meio não toca o resto do grupo', async () => {
+  let hanging = null;
+  const played = [];
+  const voice = Voice.create({
+    manifest: countManifest, baseUrl: '/a/',
+    audio: {
+      play: (url) => {
+        const id = url.replace('/a/', '').replace('.mp3', '');
+        played.push(id);
+        return id === 'workout_start__v1' ? new Promise((resolve) => { hanging = resolve; }) : Promise.resolve();
+      },
+      unlock() {},
+      stop() { if (hanging) { hanging(); hanging = null; } },
+    },
+    storage: { getItem: () => 'on', setItem() {} },
+    wait: () => Promise.resolve(),
+  });
+  const started = voice.started(step({ stage: 'top', reps: 3 }));
+  await settle();
+  voice.finished('cancelled');
+  await started;
+  assert.deepEqual(played, ['bip', 'workout_start__v1']);
+});
+
+test('pré-cache da contagem só entra quando o treino tem top set ou AMRAP', () => {
+  const { voice } = countFixture();
+  const plain = voice.urlsFor([{ series: [{ stage: 'plain', reps: 10 }] }]).map((u) => u.replace('/a/', ''));
+  assert.ok(!plain.some((u) => u.startsWith('count')) && !plain.includes('tick.mp3'));
+  const top = voice.urlsFor([{ series: [{ stage: 'top', reps: 8 }] }]).map((u) => u.replace('/a/', ''));
+  assert.ok(top.includes('tick.mp3') && top.includes('go.mp3') && top.includes('count_setup_top__v1.mp3'));
+  assert.ok(top.includes('count_last__r8.mp3') && top.includes('count_stop__r5.mp3'));
+  assert.ok(!top.includes('count_last__r9.mp3'), 'só as falas desta meta');
+});
+
+/* ---------- pacote v4: falas com número e mais de um texto ---------- */
+const v4Ids = ['workout_start__v1', 'exercise_start__v1', 'set_plain__v1', 'set_feeder__v1', 'set_logged__v1',
+  'set_top_noload__v1', 'load_unknown__v1', 'count_setup_top__v1', 'count_setup_max__v1', 'count_go__v1',
+  'count_push__v1', 'count_done_top__v1'];
+['82_5', '60'].forEach((kg) => [1, 2].forEach((v) => v4Ids.push(`set_top__kg${kg}_v${v}`, `load__kg${kg}_v${v}`)));
+[90, 60].forEach((seg) => [1, 2, 3].forEach((v) => v4Ids.push(`rest_start__s${seg}_v${v}`)));
+[8, 10].forEach((n) => [1, 2, 3].forEach((v) => v4Ids.push(`set_reps__r${n}_v${v}`)));
+for (let n = 1; n <= 30; n += 1) {
+  for (let v = 1; v <= 4; v += 1) v4Ids.push(`count__r${n}_v${v}`);
+  ['count_half', 'count_left2', 'count_left1', 'count_goal', 'count_safety'].forEach((e) => v4Ids.push(`${e}__r${n}`));
+  [1, 2].forEach((v) => v4Ids.push(`count_last__r${n}_v${v}`));
+  [1, 2, 3].forEach((v) => v4Ids.push(`count_stop__r${n}_v${v}`, `count_beyond__r${n}_v${v}`));
+}
+const v4Manifest = {
+  beep: 'bip.mp3', tick: 'tick.mp3', go: 'go.mp3',
+  clips: Object.fromEntries(v4Ids.map((id) => [id, { file: `${id}.mp3` }])),
+};
+
+function v4Fixture() {
+  let clock = 0;
+  const played = [];
+  const voice = Voice.create({
+    manifest: v4Manifest, baseUrl: '/a/',
+    audio: { play: (url) => { played.push(url.replace('/a/', '').replace('.mp3', '')); return Promise.resolve(); }, unlock() {}, stop() {} },
+    storage: { getItem: () => 'on', setItem() {} },
+    wait: (ms) => { clock += ms; return ms >= 300 ? new Promise((resolve) => setImmediate(resolve)) : Promise.resolve(); },
+    now: () => clock,
+  });
+  return { voice, played };
+}
+
+test('v4: carga, top set e reps revezam pelo texto, não pelo número', () => {
+  const used = {};
+  const say = (series) => [...Voice.setPhrases(v4Manifest, step(series), used)];
+  assert.deepEqual(say({ stage: 'top', weight_kg: 82.5, reps: 8 }), ['set_top__kg82_5_v1', 'set_reps__r8_v1']);
+  // Outra carga e outras reps: o texto 1 já foi dito, vem o 2.
+  assert.deepEqual(say({ stage: 'top', weight_kg: 60, reps: 10 }), ['set_top__kg60_v2', 'set_reps__r10_v2']);
+  assert.deepEqual(say({ stage: 'feeder', weight_kg: 60, reps: 8 }), ['set_feeder__v1', 'load__kg60_v1', 'set_reps__r8_v3']);
+  assert.deepEqual(say({ stage: 'top', weight_kg: 83.75, reps: 12 }), ['set_top_noload__v1'], 'fora do pacote: sem número');
+});
+
+test('v4: o "Descansa" troca de texto a cada série, mesmo com descansos diferentes', async () => {
+  const { voice, played } = v4Fixture();
+  const s = step({ stage: 'plain' });
+  for (const rest of [90, 60, 90, 60]) await voice.setRecorded({ step: s, next: s, restSeconds: rest });
+  assert.deepEqual(played.filter((id) => id.startsWith('rest_start')),
+    ['rest_start__s90_v1', 'rest_start__s60_v2', 'rest_start__s90_v3', 'rest_start__s60_v1']);
+});
+
+test('v4: a contagem sorteia o texto da última rep e do fechamento na hora de tocar', async () => {
+  const { voice, played } = v4Fixture();
+  const top = step({ stage: 'top', reps: 3 });
+  assert.equal(Voice.countPlan(v4Manifest, top).reps[2].id, 'count_last__r3', 'o roteiro guarda o id base');
+  await voice.countStart(top, {});
+  await settle();
+  await voice.countStart(top, {});
+  await settle();
+  assert.deepEqual(played.filter((id) => id.startsWith('count_last')), ['count_last__r3_v1', 'count_last__r3_v2']);
+
+  let stopped = null;
+  await voice.countStart(step({ stage: 'max', reps: 8 }), { onRep: (n) => { if (n === 4) stopped = voice.countStop(); } });
+  await settle();
+  assert.equal(stopped, 4);
+  assert.equal(played.at(-1), 'count_stop__r4_v1');
+});
+
+test('v4: pré-cache leva todos os textos das falas da prescrição', () => {
+  const { voice } = v4Fixture();
+  const urls = voice.urlsFor([{ series: [{ stage: 'top', weight_kg: 82.5, reps: 8, rest_seconds: 90 }] }])
+    .map((u) => u.replace('/a/', '').replace('.mp3', ''));
+  ['set_top__kg82_5_v1', 'set_top__kg82_5_v2', 'load__kg82_5_v2', 'set_reps__r8_v3', 'rest_start__s90_v3',
+    'count_last__r8_v2', 'count_stop__r5_v3'].forEach((id) => assert.ok(urls.includes(id), id));
+  assert.ok(!urls.includes('set_top__kg60_v1') && !urls.includes('rest_start__s60_v1'), 'outras cargas ficam fora');
+});

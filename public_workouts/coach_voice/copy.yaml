@@ -8,6 +8,14 @@
 # - Números sempre por extenso no texto ("oitenta e dois", nunca "82").
 # - Tom: treinador do lado, direto, sem gritar. Frases ≤ 4 s.
 # - `variants`: o app sorteia sem repetir na mesma sessão.
+# - `templates` (em per_load / per_value): mais de um texto para a mesma
+#   fala com número; o app reveza pelo TEXTO, não pelo número (v4, teste de
+#   2026-12-04: fala de texto único repetia ~20 vezes por treino).
+#
+# Duas entregas da MESMA voz (Renan), sem trocar no meio de uma série:
+#   Conversa (4db30ba2, padrão): anúncio, carga, reps, descanso, transições.
+#   História (37d4ed8f, `voice: profile_id`): toda a contagem da top set e da
+#   AMRAP, do preparo ao fechamento (aprovada na escuta A/B de 2026-12-04).
 #
 # Quando falar (regra de ouro: silêncio durante a série):
 #   a PRÓXIMA série é anunciada faltando ~15 s do descanso, nesta ordem:
@@ -21,11 +29,26 @@
 #   {reps}  → reps por extenso + "repetições" (faixa em `ranges.reps`)
 #   {seg}   → descanso por extenso com unidade ("noventa segundos",
 #             "dois minutos", "um minuto e meio"); faixa em `ranges.rest`
+#   {N}     → número da repetição por extenso, maiúsculo ("Vinte e um"),
+#             em eventos `per_value: count` (faixa em `range`, padrão 1–30)
 #
-# Volume: 2 templates por carga × 152 cargas + ~70 fixas ≈ 380 falas.
+# Contagem intra-série (v3, só top set e AMRAP): o app NÃO vê a repetição;
+# a voz dita o ritmo (~3 s por rep, mais lento perto da falha) e o aluno
+# acompanha. O número sai no alto da subida, a dica cai na descida seguinte.
+# Número e dica numa frase só: número sozinho sai "comido".
+#   top set (meta N): count_setup_top → bips 3-2-1 → count_go → count__r<n>
+#     (count_half na metade, count_left2, count_left1) → count_push →
+#     count_last__r<N> → count_done_top
+#   AMRAP (meta N): count_setup_max → … → count_goal__r<N> →
+#     count_safety__r<N+1> → count_beyond__r<n>_v* … → "Parei" → count_stop__r<n>
+#   Aluno tocou "Parei" antes da meta: count_stop__r<n>.
+# Eventos com `voice:` sobrescrevem a voz (speed 0.95 = mais urgente no fim).
+#
+# Volume (v4): 1.257 falas, 4 textos por carga × 152 cargas (set_top e load,
+# 2 cada) + contagem 1–30 + fixas.
 # O app NÃO baixa tudo: o service worker cacheia só as cargas da prescrição.
 
-version: 2
+version: 4
 
 voice:
   engine: voicestudio
@@ -79,14 +102,18 @@ events:
       - "Agora a aproximação. É pra sentir o peso, não pra cansar."
 
   # stage: top → frase inteira por carga (aprovada no teste B)
+  # "melhor série do DIA" mentia a partir da 2ª top set do treino.
   set_top:
     per_load: true
-    template: "Agora é a top set. {kg}. Foco total, essa é a melhor série do dia."
+    templates:
+      - "Agora é a top set. {kg}. Foco total, essa é a melhor série do exercício."
+      - "Top set agora. {kg}. É aqui que você mostra o que treinou."
 
   # stage: top, carga fora do pacote
   set_top_noload:
     variants:
-      - "Agora é a top set. Confere a carga na tela. Foco total, essa é a melhor série do dia."
+      - "Agora é a top set. Confere a carga na tela. Foco total, essa é a melhor série do exercício."
+      - "Top set agora. Confere a carga na tela e mostra o que você treinou."
 
   # stage: max (AMRAP) → seguida de load__kg<kg>
   set_max:
@@ -104,7 +131,9 @@ events:
   # Frase de carga compartilhada por feeder, max e plain (≥ 1,5 s).
   load:
     per_load: true
-    template: "A carga dessa série é {kg}."
+    templates:
+      - "A carga dessa série é {kg}."
+      - "Pra essa série, coloca {kg}."
 
   load_unknown:
     variants:
@@ -113,7 +142,10 @@ events:
   # Reps em frase própria, depois da carga. Evita gerar kg × reps.
   set_reps:
     per_value: reps
-    template: "Vamos fazer {reps}, com técnica."
+    templates:
+      - "Vamos fazer {reps}, com técnica."
+      - "São {reps}. Qualidade antes de tudo."
+      - "A meta é {reps}, sem pressa."
 
   set_last:
     variants:
@@ -124,7 +156,10 @@ events:
   # ---------------------------------------------------------------- descanso
   rest_start:
     per_value: rest
-    template: "Descansa. {seg}. Respira e solta o corpo."
+    templates:
+      - "Descansa. {seg}. Respira e solta o corpo."
+      - "{seg} de descanso. Bebe uma água."
+      - "Agora recupera. {seg} no relógio."
 
   # Só se a próxima série ainda não foi anunciada (ex.: descanso curto).
   rest_10s:
@@ -146,6 +181,102 @@ events:
     variants:
       - "Acabou. Treino concluído, mandou muito bem hoje."
       - "Fim de treino. Registra como foi e descansa, você mereceu."
+
+  # ---------------------------------------------------------------- contagem
+  count_setup_top:
+    voice: { profile_id: "37d4ed8f" }  # História
+    variants:
+      - "Top set. Posiciona, pés firmes, respira fundo e trava o corpo."
+      - "Top set. Ajeita a pegada, respira fundo e trava o corpo."
+
+  count_setup_max:
+    voice: { profile_id: "37d4ed8f" }  # História
+    variants:
+      - "Série máxima. Posiciona e respira fundo. Uma de cada vez, sempre com técnica."
+      - "Série máxima. Se ajeita e respira fundo. Vai até onde der, sem perder a técnica."
+
+  count_go:
+    voice: { profile_id: "37d4ed8f" }  # História
+    variants:
+      - "Valendo! Desce controlando."
+      - "Valendo! Controla a descida."
+
+  # Ritmo, antes da reta final. O app reveza as dicas em ordem.
+  count:
+    voice: { profile_id: "37d4ed8f" }  # História
+    per_value: count
+    templates:
+      - "{N}. Isso, devagar na descida."
+      - "{N}. Amplitude completa."
+      - "{N}. Sobe com força."
+      - "{N}. Mantém o ritmo."
+
+  count_half:
+    voice: { profile_id: "37d4ed8f" }  # História
+    per_value: count
+    range: { min: 1, max: 15 }
+    template: "{N}. Metade. Tá bonito."
+
+  count_left2:
+    per_value: count
+    range: { min: 1, max: 28 }
+    voice: { profile_id: "37d4ed8f", speed: 0.95 }  # História, mais urgente
+    template: "{N}! Faltam duas. Agora é cabeça."
+
+  count_left1:
+    per_value: count
+    range: { min: 1, max: 29 }
+    voice: { profile_id: "37d4ed8f", speed: 0.95 }  # História, mais urgente
+    template: "{N}! Falta uma. Vai!"
+
+  # Na subida da última repetição da top set (antes do número).
+  count_push:
+    voice: { profile_id: "37d4ed8f", speed: 0.95 }  # História, mais urgente
+    variants:
+      - "Sobe! Sobe! Empurra!"
+      - "Vai! Vai! Empurra!"
+
+  count_last:
+    per_value: count
+    voice: { profile_id: "37d4ed8f", speed: 0.95 }  # História, mais urgente
+    templates:
+      - "{N}! Isso! Pode soltar."
+      - "{N}! Conseguiu! Solta devagar."
+
+  count_done_top:
+    voice: { profile_id: "37d4ed8f" }  # História
+    variants:
+      - "Série de respeito. Respira, registra e descansa."
+      - "Isso é top set. Respira e registra."
+
+  # AMRAP
+  count_goal:
+    per_value: count
+    voice: { profile_id: "37d4ed8f", speed: 0.95 }  # História, mais urgente
+    template: "{N}! Meta batida. Agora é tudo seu."
+
+  count_safety:
+    per_value: count
+    range: { min: 2, max: 30 }
+    voice: { profile_id: "37d4ed8f", speed: 0.95 }  # História, mais urgente
+    template: "{N}! Se a técnica quebrar, para."
+
+  count_beyond:
+    per_value: count
+    range: { min: 2, max: 30 }
+    voice: { profile_id: "37d4ed8f", speed: 0.95 }  # História, mais urgente
+    templates:
+      - "{N}! Respira lá em cima e vai."
+      - "{N}! Tá voando!"
+      - "{N}! Tem mais uma? Vai!"
+
+  count_stop:
+    voice: { profile_id: "37d4ed8f" }  # História
+    per_value: count
+    templates:
+      - "Fechou em {reps}. Isso é evolução. Anota aí."
+      - "Foram {reps}. Anota aí, semana que vem a gente supera."
+      - "Parou em {reps}. Respira e registra."
 
 # --------------------------------------------------------------------------
 # Fora do MVP (não gerar ainda)
