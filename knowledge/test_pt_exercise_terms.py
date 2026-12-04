@@ -14,10 +14,17 @@ from knowledge.pt_exercise_terms import translate_pt_terms
 
 class TranslatePtTermsTests(SimpleTestCase):
     def test_translates_compound_phrase_over_single_words(self):
-        self.assertEqual(translate_pt_terms('Supino reto com barra'), 'bench press com barbell')
+        self.assertEqual(translate_pt_terms('Supino reto com barra'), 'bench press barbell')
 
     def test_translates_equipment_and_movement(self):
-        self.assertEqual(translate_pt_terms('Rosca direta com barra'), 'bicep curl com barbell')
+        self.assertEqual(translate_pt_terms('Rosca direta com barra'), 'bicep curl barbell')
+
+    def test_strips_portuguese_prepositions_as_noise(self):
+        self.assertEqual(translate_pt_terms('Remada sentada no cabo'), 'row seated cable')
+
+    def test_translates_assisted_and_reverse_modifiers(self):
+        self.assertEqual(translate_pt_terms('Puxada na barra fixa assistida'), 'pull up assisted')
+        self.assertIn('reverse fly', translate_pt_terms('Crucifixo invertido na máquina'))
 
     def test_leaves_unknown_words_untouched(self):
         self.assertEqual(translate_pt_terms('Exercicio xyz desconhecido'), 'exercicio xyz desconhecido')
