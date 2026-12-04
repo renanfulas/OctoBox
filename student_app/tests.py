@@ -287,7 +287,9 @@ class StudentAppExperienceTests(TestCase):
         self.assertContains(response, 'data-mask="date"', html=False)
         self.assertContains(response, '/static/js/core/forms.js', html=False)
         self.assertContains(response, 'data-min-year="1900"', html=False)
-        self.assertContains(response, f'data-max-year="{timezone.localdate().year}"', html=False)
+        # +1: so' sanity-check de ano implausivel, ver max_birth_year em
+        # BaseStudentOnboardingForm.__init__ (student_app/forms.py).
+        self.assertContains(response, f'data-max-year="{timezone.localdate().year + 1}"', html=False)
         self.assertNotContains(response, '<span>E-mail</span>', html=False)
         self.assertContains(response, 'Seu e-mail será o mesmo validado no OAuth', html=False)
 
@@ -343,21 +345,25 @@ class StudentAppExperienceTests(TestCase):
     def test_mass_onboarding_rejects_birth_date_after_max_year(self):
         client = Client()
         self._set_mass_onboarding_session(client, provider_subject='provider-subject-future-birth')
-        future_year = timezone.localdate().year + 1
+        # max_year agora e' ano_corrente + 1 (sanity-check de ano implausivel,
+        # nao "nao pode ser futura" -- ver max_birth_year em
+        # student_app/forms.py), entao o ano precisa exceder esse teto pra
+        # continuar testando esta mensagem especificamente.
+        implausible_year = timezone.localdate().year + 2
 
         response = client.post(
             reverse('student-app-onboarding'),
             {
                 'full_name': 'Novo Aluno App',
                 'phone': '5511888888888',
-                'birth_date': f'01/01/{future_year}',
+                'birth_date': f'01/01/{implausible_year}',
                 'selected_plan': '',
             },
             follow=False,
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, f'O ano da data de nascimento precisa ser no máximo {timezone.localdate().year}.')
+        self.assertContains(response, f'O ano da data de nascimento precisa ser no máximo {timezone.localdate().year + 1}.')
         self.assertFalse(StudentIdentity.objects.filter(provider_subject='provider-subject-future-birth').exists())
 
     def test_mass_onboarding_accepts_minimum_birth_date(self):
@@ -383,13 +389,18 @@ class StudentAppExperienceTests(TestCase):
     def test_mass_onboarding_rejects_birth_date_later_in_the_current_year(self):
         client = Client()
         self._set_mass_onboarding_session(client, provider_subject='provider-subject-future-day')
+        # Calculado, nao fixo: 31/12 do ano corrente -- '31/12/2026' hardcoded
+        # deixa de ser futuro assim que o ano vira, quebrando o teste em
+        # silencio (mesma familia do bug achado no nightly, ver max_birth_year
+        # em student_app/forms.py).
+        last_day_of_year = date(timezone.localdate().year, 12, 31).strftime('%d/%m/%Y')
 
         response = client.post(
             reverse('student-app-onboarding'),
             {
                 'full_name': 'Novo Aluno App',
                 'phone': '5511888888888',
-                'birth_date': '31/12/2026',
+                'birth_date': last_day_of_year,
                 'selected_plan': '',
             },
             follow=False,

@@ -230,7 +230,11 @@ class StudentQuickForm(forms.ModelForm):
             maxlength=10,
             pattern=r'\d{2}/\d{2}/\d{4}',
             min_year=1900,
-            max_year=timezone.localdate().year,
+            # +1: so' sanity-check de ano implausivel -- clean_birth_date (abaixo)
+            # e' quem recusa data futura de verdade. Com +0, uma data futura que
+            # cai no ano seguinte (comum nos ~2 meses finais do ano) travava no
+            # mascaramento client-side antes de chegar nessa mensagem correta.
+            max_year=timezone.localdate().year + 1,
         )
         apply_cpf_input_attrs(self.fields['cpf'], placeholder='Ex.: 123.456.789-00')
         apply_text_input_attrs(self.fields['acquisition_source_detail'], placeholder='Ex.: indicacao do Joao, Google Maps, passou na frente', maxlength=120)
