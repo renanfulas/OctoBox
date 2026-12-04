@@ -471,6 +471,18 @@ PUBLIC_SCHEMA_NAME = 'public'
 # Roteador de banco obrigatório pelo django-tenants
 DATABASE_ROUTERS = ['django_tenants.routers.TenantSyncRouter']
 
+# django-tenants>=3.14 passou a reemitir `SET search_path` antes de toda query
+# (nao so' na troca de schema) por padrao — seguranca extra para quem reusa
+# conexao via pgbouncer em modo transaction pooling. Este projeto nao usa
+# pooling externo (CONN_MAX_AGE + conexao direta ao Postgres), e
+# TenantBySessionMiddleware ja' chama set_tenant()/set_schema_to_public() em
+# toda troca de schema de verdade (o cache interno e' invalidado nesse
+# momento) — TENANT_LIMIT_SET_CALLS restaura o comportamento anterior
+# (SET so' quando o schema muda), evitando dobrar o numero de statements por
+# query. Achado ao investigar a falha de tests/test_performance.py ao
+# atualizar Django 6.0.8->6.1.1 (exigiu django-tenants>=3.14).
+TENANT_LIMIT_SET_CALLS = True
+
 ROOT_URLCONF = 'config.urls'
 
 TEMPLATES = [
