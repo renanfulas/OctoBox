@@ -25,6 +25,7 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 
@@ -115,6 +116,33 @@ def record_program_open(*, account, plan_slug: str, user_agent: str, at=None) ->
     )
 
 
+NON_STUDENT_STATUSES = (
+    PublicWorkoutSubscriptionStatus.CANCELED,
+    PublicWorkoutSubscriptionStatus.PENDING_PAYMENT,  # ainda não pagou: não é aluno
+)
+
+
+def excluded_account_emails() -> set[str]:
+    """Contas de teste que não são alunos (CURVA_ANALYTICS_EXCLUDED_EMAILS).
+
+    Lista explícita de propósito: e-mail da equipe NÃO entra sozinho,
+    porque há gente da equipe que treina de verdade pelo app."""
+    return {
+        email.strip().casefold()
+        for email in getattr(settings, 'CURVA_ANALYTICS_EXCLUDED_EMAILS', [])
+        if email and email.strip()
+    }
+
+
+def student_subscriptions():
+    """Assinaturas que contam como aluno no analytics e no relatório semanal."""
+    queryset = PublicWorkoutSubscription.objects.exclude(status__in=NON_STUDENT_STATUSES)
+    excluded = Q()
+    for email in excluded_account_emails():
+        excluded |= Q(account__email__iexact=email)
+    return queryset.exclude(excluded) if excluded else queryset
+
+
 def _local_date(value):
     return timezone.localtime(value).date()
 
@@ -143,10 +171,7 @@ def build_coach_analytics(*, window_days: int = DEFAULT_WINDOW_DAYS, today=None)
     fetch_from = min(prev_start, trend_start)
     now = timezone.now()
 
-    subscriptions = list(
-        PublicWorkoutSubscription.objects.exclude(status=PublicWorkoutSubscriptionStatus.CANCELED)
-        .select_related('account')
-    )
+    subscriptions = list(student_subscriptions().select_related('account'))
     account_ids = [sub.account_id for sub in subscriptions]
 
     # Treino por (aluno, dia) -- carga registrada OU sessao guiada com serie feita.
@@ -556,5 +581,5 @@ def _build_device_split(opens_by_account, start) -> list[dict]:
 
 __all__ = [
     'ACTIONS', 'DEFAULT_WINDOW_DAYS', 'WINDOW_CHOICES', 'build_coach_analytics', 'classify_device',
-    'record_program_open',
+    'record_program_open', 'student_subscriptions',
 ]

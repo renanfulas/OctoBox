@@ -15,7 +15,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth.hashers import make_password
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -28,6 +28,7 @@ from public_workouts.models import (
     PublicWorkoutLoadLogSetRole,
     PublicWorkoutProgramOpen,
     PublicWorkoutStaffCredential,
+    PublicWorkoutSubscription,
     PublicWorkoutSubscriptionStatus,
     PublicWorkoutTier,
 )
@@ -129,6 +130,30 @@ class BuildCoachAnalyticsTests(TestCase):
 
     def test_invalid_window_falls_back_to_default(self):
         self.assertEqual(build_coach_analytics(window_days=12)['window_days'], 30)
+
+
+@override_settings(CURVA_ANALYTICS_EXCLUDED_EMAILS=['Teste@Example.com'])
+class NonStudentAccountsTests(TestCase):
+    """Aguardando pagamento e contas de teste nao contam como aluno."""
+
+    def test_pending_payment_and_test_accounts_are_left_out(self):
+        real = _student('aluna@example.com', plan_slug='aluna')
+        pending = _student('pendente@example.com', plan_slug='pendente')
+        PublicWorkoutSubscription.objects.filter(account=pending).update(status=PublicWorkoutSubscriptionStatus.PENDING_PAYMENT)
+        test_account = _student('teste@example.com', plan_slug='teste')
+
+        ids = {row['account_id'] for row in build_coach_analytics()['students']}
+
+        self.assertEqual(ids, {real.pk})
+        self.assertNotIn(pending.pk, ids)
+        self.assertNotIn(test_account.pk, ids)
+
+    def test_staff_email_that_is_not_listed_still_counts(self):
+        with self.settings(CURVA_ANALYTICS_EXCLUDED_EMAILS=[]):
+            staff = _student('teste@example.com', plan_slug='equipe')
+            ids = {row['account_id'] for row in build_coach_analytics()['students']}
+
+        self.assertIn(staff.pk, ids)
 
 
 class LoadEvolutionTests(TestCase):

@@ -21,7 +21,7 @@ from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth.hashers import make_password
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -131,6 +131,20 @@ class CoachStudentRosterViewTests(TestCase):
         response = self.client.get(reverse('public-workout-coach-roster'))
 
         self.assertNotContains(response, 'cancelado@example.com')
+
+    @override_settings(CURVA_ANALYTICS_EXCLUDED_EMAILS=['teste@example.com'])
+    def test_pending_payment_and_test_accounts_never_appear(self):
+        _make_active_subscription('aluna-real@example.com', plan_slug='real')
+        _account, pending = _make_active_subscription('pendente@example.com', plan_slug='pendente')
+        pending.status = PublicWorkoutSubscriptionStatus.PENDING_PAYMENT
+        pending.save(update_fields=['status'])
+        _make_active_subscription('teste@example.com', plan_slug='teste')
+
+        response = self.client.get(reverse('public-workout-coach-roster'))
+
+        self.assertContains(response, 'aluna-real@example.com')
+        self.assertNotContains(response, 'pendente@example.com')
+        self.assertNotContains(response, 'teste@example.com')
 
 
 class CoachStudentRosterRiskTests(TestCase):

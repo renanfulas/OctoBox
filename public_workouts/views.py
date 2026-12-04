@@ -223,8 +223,11 @@ class CoachStudentRosterView(CurvaStaffLoginRequiredMixin, ListView):
     context_object_name = 'rows'
 
     def get_queryset(self):
+        from .coach_analytics import student_subscriptions
+
+        # Mesmo recorte do analytics: aguardando pagamento e conta de teste não são aluno.
         return (
-            PublicWorkoutSubscription.objects.exclude(status=PublicWorkoutSubscriptionStatus.CANCELED)
+            student_subscriptions()
             .select_related('account')
             .order_by('account__email')
         )
