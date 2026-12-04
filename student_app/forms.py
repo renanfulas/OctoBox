@@ -186,10 +186,16 @@ class BaseStudentOnboardingForm(forms.Form):
         self.box_root_slug = box_root_slug
         self.fields['selected_plan'].queryset = MembershipPlan.objects.filter(active=True).order_by('price', 'name')
         today = timezone.localdate()
+        # +1: so' sanity-check de ano implausivel (ex.: digitar 9999), nao
+        # "nao pode ser futura" -- essa checagem precisa e' clean_birth_date
+        # (compara a data inteira, nao so' o ano). Com max_year=today.year,
+        # qualquer data futura que cai no ano seguinte (comum nos ~2 meses
+        # finais do ano) era rejeitada aqui, mascarando a mensagem correta.
+        max_birth_year = today.year + 1
         birth_date_field = self.fields['birth_date']
-        birth_date_field.max_year = today.year
+        birth_date_field.max_year = max_birth_year
         birth_date_field.error_messages['max_year'] = (
-            f'O ano da data de nascimento precisa ser no máximo {today.year}.'
+            f'O ano da data de nascimento precisa ser no máximo {max_birth_year}.'
         )
         apply_text_input_attrs(
             self.fields['full_name'],
@@ -210,7 +216,7 @@ class BaseStudentOnboardingForm(forms.Form):
             maxlength=10,
             pattern=r'\d{2}/\d{2}/\d{4}',
             min_year=MIN_STUDENT_BIRTH_DATE.year,
-            max_year=today.year,
+            max_year=max_birth_year,
         )
         self.fields['birth_date'].help_text = 'Opcional. Use dd/mm/aaaa; a data não pode ser futura.'
         self.fields['selected_plan'].widget.attrs.update({'autocomplete': 'off'})
