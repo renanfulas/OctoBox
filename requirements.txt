@@ -19,3 +19,4 @@ cryptography==50.0.0
 pillow==13.0.0
 requests==2.34.2
 pywebpush==2.4.0
+rapidfuzz==3.14.7
