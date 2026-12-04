@@ -131,8 +131,17 @@ class WorkoutBlockKind(models.TextChoices):
     STRENGTH = 'strength', 'Forca'
     SKILL = 'skill', 'Skill'
     METCON = 'metcon', 'Metcon'
+    MOBILITY = 'mobility', 'Mobilidade'
     COOLDOWN = 'cooldown', 'Cooldown'
     CUSTOM = 'custom', 'Livre'
+
+
+class WorkoutScoreType(models.TextChoices):
+    FOR_TIME = 'for_time', 'For time'
+    AMRAP = 'amrap', 'AMRAP'
+    EMOM = 'emom', 'EMOM'
+    ROUNDS_REPS = 'rounds_reps', 'Rounds e reps'
+    LOAD = 'load', 'Carga'
 
 
 class SessionWorkoutStatus(models.TextChoices):
@@ -220,9 +229,17 @@ class PlanBlockKind(models.TextChoices):
 
 class WeeklyWodPlan(TimeStampedModel):
     week_start = models.DateField()
+    workout_program = models.ForeignKey(
+        'boxcore.WorkoutProgram',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='weekly_wod_plans',
+    )
     label = models.CharField(max_length=140, blank=True)
     source_text = models.TextField(blank=True)
     parsed_payload = models.JSONField(default=dict, blank=True)
+    revision = models.PositiveIntegerField(default=1)
     status = models.CharField(max_length=24, choices=WeeklyWodPlanStatus.choices, default=WeeklyWodPlanStatus.DRAFT)
     # on_delete=DO_NOTHING: ver control.services.delete_user_safely e o
     # comentario completo em dashboard/models.py.
@@ -238,6 +255,7 @@ class WeeklyWodPlan(TimeStampedModel):
         ordering = ['-week_start', '-created_at', '-id']
         indexes = [
             models.Index(fields=['status', '-week_start'], name='weekly_wod_plan_status_week'),
+            models.Index(fields=['workout_program', 'week_start'], name='weekly_wod_program_week'),
         ]
 
     def __str__(self):
@@ -268,6 +286,8 @@ class PlanBlock(TimeStampedModel):
     timecap_min = models.PositiveIntegerField(null=True, blank=True)
     rounds = models.PositiveIntegerField(null=True, blank=True)
     interval_seconds = models.PositiveIntegerField(null=True, blank=True)
+    score_type = models.CharField(max_length=24, choices=WorkoutScoreType.choices, blank=True)
+    format_spec = models.TextField(blank=True)
     sort_order = models.PositiveIntegerField(default=1)
 
     class Meta:
@@ -287,6 +307,7 @@ class PlanMovement(TimeStampedModel):
     sets = models.PositiveIntegerField(null=True, blank=True)
     reps_spec = models.CharField(max_length=64, blank=True)
     load_spec = models.CharField(max_length=64, blank=True)
+    is_scaled_alternative = models.BooleanField(default=False)
     notes = models.CharField(max_length=255, blank=True)
     sort_order = models.PositiveIntegerField(default=1)
 
@@ -312,6 +333,9 @@ class ReplicationBatch(TimeStampedModel):
         related_name='weekly_wod_replication_batches_created',
     )
     class_type_filter = models.JSONField(default=list, blank=True)
+    target_week_start = models.DateField(null=True, blank=True)
+    idempotency_key = models.UUIDField(null=True, blank=True, unique=True, default=None)
+    request_fingerprint = models.CharField(max_length=64, blank=True, default='')
     sessions_targeted = models.PositiveIntegerField(default=0)
     sessions_created = models.PositiveIntegerField(default=0)
     undone_at = models.DateTimeField(null=True, blank=True)
@@ -411,6 +435,11 @@ class SessionWorkoutBlock(TimeStampedModel):
     kind = models.CharField(max_length=24, choices=WorkoutBlockKind.choices, default=WorkoutBlockKind.CUSTOM)
     title = models.CharField(max_length=120)
     notes = models.TextField(blank=True)
+    timecap_min = models.PositiveIntegerField(null=True, blank=True)
+    rounds = models.PositiveIntegerField(null=True, blank=True)
+    interval_seconds = models.PositiveIntegerField(null=True, blank=True)
+    score_type = models.CharField(max_length=24, choices=WorkoutScoreType.choices, blank=True)
+    format_spec = models.TextField(blank=True)
     sort_order = models.PositiveIntegerField(default=1)
 
     class Meta:
@@ -426,8 +455,11 @@ class SessionWorkoutMovement(TimeStampedModel):
     movement_label = models.CharField(max_length=120)
     sets = models.PositiveIntegerField(null=True, blank=True)
     reps = models.PositiveIntegerField(null=True, blank=True)
+    reps_spec = models.CharField(max_length=64, blank=True)
     load_type = models.CharField(max_length=32, choices=WorkoutLoadType.choices, default=WorkoutLoadType.FREE)
     load_value = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    load_spec = models.CharField(max_length=64, blank=True)
+    is_scaled_alternative = models.BooleanField(default=False)
     notes = models.CharField(max_length=255, blank=True)
     sort_order = models.PositiveIntegerField(default=1)
 
@@ -598,6 +630,7 @@ class MovementLibrary(models.Model):
     label_pt = models.CharField(max_length=120)
     label_en = models.CharField(max_length=120, blank=True)
     reference_url = models.URLField(max_length=255, blank=True)
+    demo_video_url = models.URLField(max_length=500, blank=True)
 
     class Meta:
         verbose_name = 'Biblioteca de Movimento'
@@ -606,3 +639,36 @@ class MovementLibrary(models.Model):
 
     def __str__(self):
         return f'{self.slug} — {self.label_pt}'
+
+
+# Keep the established import surface while model definitions live in a focused module.
+from student_app.model_definitions.wod_intents import WodApplyIntent, WodInputDraft  # noqa: E402
+from student_app.model_definitions.wod_generation_credits import WodGenerationCreditLedger  # noqa: E402
+
+
+class StudentJourneyMilestone(TimeStampedModel):
+    """PII-free, tenant-local first facts for versioned activation cohorts."""
+
+    idempotency_key = models.CharField(max_length=64, unique=True)
+    journey = models.CharField(max_length=32, blank=True)
+    milestone = models.CharField(max_length=40)
+    subject_kind = models.CharField(max_length=24)
+    subject_key = models.CharField(max_length=100)
+    cohort_kind = models.CharField(max_length=24)
+    cohort_key = models.CharField(max_length=100)
+    # StudentIdentity lives in public; keep only its opaque numeric ID here.
+    identity_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    occurred_at = models.DateTimeField(db_index=True)
+    timezone_name = models.CharField(max_length=64)
+    contract_version = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ['occurred_at', 'id']
+        indexes = [
+            models.Index(fields=['journey', 'milestone', 'occurred_at'], name='journey_mile_time_idx'),
+            models.Index(fields=['journey', 'cohort_kind', 'cohort_key'], name='journey_cohort_key_idx'),
+            models.Index(fields=['identity_id', 'milestone', 'occurred_at'], name='journey_identity_mile_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.journey}:{self.milestone}:{self.subject_kind}:{self.subject_key}'

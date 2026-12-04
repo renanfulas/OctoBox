@@ -10,13 +10,15 @@ logger = logging.getLogger(__name__)
 _INVITE_COOKIE = 'student_invite_pending'
 _INVITE_COOKIE_MAX_AGE = 900  # 15 min
 from django.contrib import messages
+from django.db import connection
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.generic import TemplateView, View
-
+from django_tenants.utils import get_public_schema_name
 from shared_support.box_runtime import get_box_runtime_slug
 from auditing.models import AuditEvent
+from control.tenant_write_fence import TenantWritesFrozen, tenant_write_guard
 from .application.commands import AuthenticateStudentWithProviderCommand
 from .application.use_cases import AuthenticateStudentWithProvider
 from .facade import resolve_tenant_for_student_invite_landing
@@ -35,6 +37,7 @@ from .oauth_actions import (
     exchange_student_oauth_identity_payload,
     finalize_student_oauth_callback,
 )
+from .oauth_errors import map_student_oauth_failure_reason
 from .oauth_journeys import resolve_student_oauth_journey
 from .oauth_loader import enforce_student_oauth_callback_rate_limit
 from .oauth_policy import StudentOAuthCallbackPolicyError, read_student_oauth_callback_input
@@ -44,6 +47,16 @@ from .security import (
     check_student_flow_rate_limit,
     resolve_student_client_ip,
 )
+
+
+def _create_fenced_audit_event(**fields):
+    schema_name = getattr(connection, 'schema_name', 'public')
+    if not schema_name or schema_name == get_public_schema_name():
+        # An unattributed callback cannot safely create a shared audit record
+        # during a tenant restore/freeze window.
+        return None
+    with tenant_write_guard(schema_name):
+        return AuditEvent.objects.create(**fields)
 
 
 class StudentSignInView(TemplateView):
@@ -104,19 +117,6 @@ class StudentSignInView(TemplateView):
             invite_token=invite_token,
         )
         return use_case.execute(command)
-
-    def _map_failure_reason(self, reason: str) -> str:
-        mapping = {
-            'invite-not-found': 'O convite informado não foi encontrado ou expirou. Tente entrar sem convite.',
-            'invite-box-mismatch': 'Este convite não pertence ao box atual.',
-            'invite-expired': 'O convite informado não foi encontrado ou expirou. Tente entrar sem convite.',
-            'invite-email-mismatch': 'O e-mail informado não corresponde ao convite.',
-            'student-email-ambiguous': 'Não foi possível validar este aluno por e-mail neste box.',
-            'box-root-mismatch': 'Esta conta de aluno pertence a outro box.',
-            'student-box-mismatch': 'Este aluno já está vinculado a outro box.',
-            'provider-subject-required': 'Não foi possível validar a identidade social informada.',
-        }
-        return mapping.get(reason, 'Não foi possível autorizar este aluno no box atual.')
 
 
 class StudentOAuthStartView(View):
@@ -234,7 +234,7 @@ class StudentOAuthCallbackView(StudentSignInView):
             # nao estar ativo aqui (control_box vazio ou rota em public schema).
             # Falha silenciosa: o audit e best-effort, nao pode explodir o callback.
             try:
-                AuditEvent.objects.create(
+                _create_fenced_audit_event(
                     actor=None,
                     actor_role='',
                     action='student_oauth_callback.provider_error_received',
@@ -254,33 +254,60 @@ class StudentOAuthCallbackView(StudentSignInView):
         # CENTER LAYER (docs/architecture/center-layer.md):
         # Resolve o tenant ANTES de qualquer query TENANT_APPS abaixo.
         # Estrategias em ordem (primeira que resolver vence):
-        #   1. invite_token (invitation OU link em massa)
+        #   1. invite_token (invitation OU link do grupo)
         #   2. provider_subject -> existing identity
         #   3. email -> existing identity (so se houver 1 candidate)
         # Sem isso, AuthenticateStudentWithProvider.execute() chama
         # find_student_candidates_by_email() que tenta Student.objects.filter()
         # em public schema (boxcore_student so existe em box_xxx).
         from student_identity.facade import resolve_tenant_for_student_oauth_callback
-        resolve_tenant_for_student_oauth_callback(
+        tenant_resolution = resolve_tenant_for_student_oauth_callback(
             invite_token=callback_input.invite_token,
             provider_subject=identity_payload.provider_subject,
             email=identity_payload.email,
         )
 
-        result = authenticate_student_oauth_identity(
-            authenticate_identity=self.authenticate_identity,
-            identity_payload=identity_payload,
-            invite_token=callback_input.invite_token,
-        )
-        return finalize_student_oauth_callback(
-            request=request,
-            provider=provider,
-            state_payload=callback_input.state_payload,
-            identity_payload=identity_payload,
-            authentication_result=result,
-            identity_repository_class=self.identity_repository_class,
-            map_failure_reason=self._map_failure_reason,
-        )
+        if tenant_resolution.box is None:
+            if callback_input.invite_token.strip():
+                message = map_student_oauth_failure_reason('invite-not-found')
+            else:
+                message = (
+                    'Não foi possível identificar o box desta conta. Abra o convite do seu box '
+                    'ou entre pelo acesso já vinculado.'
+                )
+            messages.error(request, message)
+            return redirect('student-identity-login')
+
+        def complete_callback():
+            result = authenticate_student_oauth_identity(
+                authenticate_identity=self.authenticate_identity,
+                identity_payload=identity_payload,
+                invite_token=callback_input.invite_token,
+            )
+            return finalize_student_oauth_callback(
+                request=request,
+                provider=provider,
+                state_payload=callback_input.state_payload,
+                identity_payload=identity_payload,
+                authentication_result=result,
+                identity_repository_class=self.identity_repository_class,
+                map_failure_reason=map_student_oauth_failure_reason,
+            )
+
+        try:
+            with tenant_write_guard(tenant_resolution.box.schema_name):
+                return complete_callback()
+        except TenantWritesFrozen:
+            response = HttpResponse(
+                'Este box está temporariamente pausado para uma operação de recuperação. '
+                'Inicie a autenticação novamente após a liberação.',
+                status=503,
+                content_type='text/plain; charset=utf-8',
+            )
+            response['Retry-After'] = '60'
+            response['Cache-Control'] = 'no-store'
+            response['X-Octobox-Tenant-Frozen'] = '1'
+            return response
 
     def _map_provider_callback_error(self, reason: str) -> str:
         mapping = {
@@ -360,7 +387,7 @@ class StudentInviteLandingView(TemplateView):
         )
         if not allowed:
             try:
-                AuditEvent.objects.create(
+                _create_fenced_audit_event(
                     actor=None,
                     actor_role='',
                     action='student_invite_landing.rate_limited',
@@ -417,7 +444,7 @@ class StudentInviteLandingView(TemplateView):
             # "convite invalido".
             _token_hash = hashlib.sha256(str(self.kwargs['token']).encode()).hexdigest()[:16]
             try:
-                AuditEvent.objects.create(
+                _create_fenced_audit_event(
                     actor=None,
                     actor_role='',
                     action='student_invite_landing.invalid_token_accessed',
@@ -460,13 +487,13 @@ class StudentBoxInviteLandingView(TemplateView):
         )
         if not allowed:
             try:
-                AuditEvent.objects.create(
+                _create_fenced_audit_event(
                     actor=None,
                     actor_role='',
                     action='student_box_invite_landing.rate_limited',
                     target_model='student_identity.StudentBoxInviteLink',
                     target_label=hashlib.sha256(str(self.kwargs.get('token', '')).encode()).hexdigest()[:16],
-                    description='Landing de link em massa do aluno bloqueada por rajada.',
+                    description='Landing de link do grupo do aluno bloqueada por rajada.',
                     metadata={
                         'ip_hash': hashlib.sha256(resolve_student_client_ip(request).encode()).hexdigest()[:8],
                         'path': request.path,
@@ -499,7 +526,7 @@ class StudentBoxInviteLandingView(TemplateView):
                 target_model='student_identity.StudentBoxInviteLink',
                 target_id=str(box_invite_link.id),
                 target_label=box_invite_link.box_root_slug,
-                description='Landing do link em massa visualizada.',
+                description='Landing do link do grupo visualizada.',
                 metadata={
                     'box_root_slug': box_invite_link.box_root_slug,
                     'box_invite_link_id': box_invite_link.id,
@@ -508,13 +535,13 @@ class StudentBoxInviteLandingView(TemplateView):
         else:
             _token_hash = hashlib.sha256(str(self.kwargs['token']).encode()).hexdigest()[:16]
             try:
-                AuditEvent.objects.create(
+                _create_fenced_audit_event(
                     actor=None,
                     actor_role='',
                     action='student_box_invite_landing.invalid_token_accessed',
                     target_model='student_identity.StudentBoxInviteLink',
                     target_label=_token_hash,
-                    description='Tentativa de abrir link em massa inexistente.',
+                    description='Tentativa de abrir link do grupo inexistente.',
                     metadata={
                         'box_root_slug': get_box_runtime_slug(),
                         'token_hash': _token_hash,

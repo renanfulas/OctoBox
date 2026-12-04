@@ -47,8 +47,8 @@ def _handle_template_storage_unavailable(request, *, redirect_name='workout-plan
 class WorkoutPlannerView(OperationBaseView):
     allowed_roles = (ROLE_COACH, ROLE_MANAGER, ROLE_OWNER)
     template_name = 'operations/workout_planner.html'
-    page_title = 'Planner de WOD'
-    page_subtitle = 'Semana, aulas e status do treino em uma grade operacional.'
+    page_title = 'Calendário de WOD'
+    page_subtitle = 'Veja os treinos por dia e aula, acompanhe aprovações e encontre o que ainda falta.'
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -77,6 +77,15 @@ class WorkoutPlannerTemplatePickerTelemetryView(OperationBaseView, View):
         template_id = request.POST.get('template_id') or None
         if event_name not in {'opened', 'selected'}:
             return HttpResponse(status=204)
+        try:
+            if session_id and not ClassSession.objects.filter(pk=int(session_id)).exists():
+                return HttpResponse(status=204)
+            if template_id and not WorkoutTemplate.objects.filter(
+                pk=int(template_id), is_active=True, archived_at__isnull=True,
+            ).exists():
+                return HttpResponse(status=204)
+        except (TypeError, ValueError):
+            return HttpResponse(status=204)
         emit_wod_planner_picker_event(
             actor=request.user,
             event_name=event_name,
@@ -96,6 +105,7 @@ class WorkoutPlannerApplyTrustedTemplateView(OperationBaseView, View):
                 WorkoutTemplate.objects.prefetch_related('blocks__movements'),
                 pk=template_id,
                 is_active=True,
+                archived_at__isnull=True,
             )
         except TEMPLATE_STORAGE_EXCEPTIONS:
             return _handle_template_storage_unavailable(request)

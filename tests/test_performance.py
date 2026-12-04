@@ -27,10 +27,14 @@ def logged_client(perf_user):
 @pytest.mark.django_db
 def test_dashboard_query_count(logged_client, django_assert_num_queries):
     """
-    GARANTE: Dashboard central não ultrapassa 25 queries (Meta: Zero-Query / Snapshots).
+    GARANTE: Dashboard central não ultrapassa 26 queries (Meta: Zero-Query / Snapshots).
     PROTEGE: Escalabilidade e latência do Main Loop.
     """
-    with django_assert_num_queries(25, exact=False):
+    # O middleware de write-fence acrescenta uma consulta de estado ao request.
+    # +1 (Django 6.1/django-tenants>=3.14, bump 188): um SET search_path a mais
+    # na unica troca public->tenant schema do request, mesmo com
+    # TENANT_LIMIT_SET_CALLS=True.
+    with django_assert_num_queries(27, exact=False):
         response = logged_client.get(reverse('dashboard'))
         assert response.status_code == 200
 
@@ -38,12 +42,14 @@ def test_dashboard_query_count(logged_client, django_assert_num_queries):
 def test_student_directory_query_count(logged_client, django_assert_num_queries):
     """
         GARANTE: Diretório de alunos eficiente no caminho autenticado estável,
-    não ultrapassando 18 queries com shell cache aquecido.
+        não ultrapassando 20 queries com shell cache aquecido, incluindo o fence.
 
     Sprint 4 schema-per-tenant: +1 query (resolução de Box via
     TenantBySessionMiddleware) eleva o teto de 16 → 18 (margem de 1 query).
+    Django 6.1/django-tenants>=3.14 (bump 188): +1 de novo, 20 → 21 (SET
+    search_path na troca public->tenant, mesmo com TENANT_LIMIT_SET_CALLS=True).
     """
-    with django_assert_num_queries(18, exact=False):
+    with django_assert_num_queries(21, exact=False):
         response = logged_client.get(reverse('student-directory'))
         assert response.status_code == 200
 

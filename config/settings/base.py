@@ -23,7 +23,10 @@ from pathlib import Path
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
+from config.asset_version import static_asset_version
 from config.env_loader import load_project_env
+from config.settings.privacy import build_privacy_settings
+from config.settings.release_paths import build_release_path_settings
 from shared_support.box_runtime import box_partitioned_key_function, build_box_cache_key_prefix
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -78,6 +81,8 @@ def env_list_alias(names, default=''):
         if raw_value is not None and raw_value.strip():
             return env_list(name)
     return env_list(names[0], default)
+
+
 
 
 def build_https_trusted_origins(hosts):
@@ -256,9 +261,10 @@ if not SECRET_KEY:
     raise ImproperlyConfigured(
         'DJANGO_SECRET_KEY deve ser definida como variavel de ambiente ou no arquivo .env.'
     )
-
-PHONE_BLIND_INDEX_KEY = env_str('PHONE_BLIND_INDEX_KEY', 'dev-default-blind-index-key')
-
+globals().update(build_privacy_settings(env_bool, env_list_alias, env_str))
+# Coach de voz (docs/plans/curva-coach-voz-guiada.md): flag geral desligada; PLANS = beta por slug.
+CURVA_COACH_VOICE_ENABLED = env_bool('CURVA_COACH_VOICE_ENABLED', False)
+CURVA_COACH_VOICE_PLANS = env_list('CURVA_COACH_VOICE_PLANS')
 # Stripe — credenciais e price IDs do programa Early Adopters.
 # Os Price IDs sao criados no Stripe Dashboard (Catalog → Products) e copiados aqui via .env.
 # Quando vazios, o checkout publico degrada para fluxo manual (Renan contata via WhatsApp).
@@ -267,6 +273,17 @@ STRIPE_PUBLISHABLE_KEY = env_str('STRIPE_PUBLISHABLE_KEY', '')
 STRIPE_WEBHOOK_SECRET = env_str('STRIPE_WEBHOOK_SECRET', '')
 STRIPE_PRICE_EARLY_MONTHLY = env_str('STRIPE_PRICE_EARLY_MONTHLY', '')
 STRIPE_PRICE_EARLY_ANNUAL = env_str('STRIPE_PRICE_EARLY_ANNUAL', '')
+
+# Campanha de divulgacao — 1o mes gratis via link com ?promo=CODIGO.
+# STRIPE_LAUNCH_PROMO_CODE e o codigo humano comparado contra a querystring
+# (case-insensitive). STRIPE_LAUNCH_PROMOTION_CODE_ID e o ID real "promo_..."
+# de uma Stripe Promotion Code (criada com scripts/create_launch_promo_coupon.py
+# ou manualmente no Dashboard: Product catalog -> Coupons -> Promotion codes).
+# So aplicavel ao plano MENSAL de proposito — um cupom "100% off, duration=once"
+# no plano ANUAL zeraria a fatura do ANO inteiro, nao so o primeiro mes.
+# Vazio em qualquer um dos dois = campanha desligada, checkout cobra preco cheio.
+STRIPE_LAUNCH_PROMO_CODE = env_str('STRIPE_LAUNCH_PROMO_CODE', '')
+STRIPE_LAUNCH_PROMOTION_CODE_ID = env_str('STRIPE_LAUNCH_PROMOTION_CODE_ID', '')
 
 # Superdev — conta unica de suporte anexada a TODO box provisionado.
 # Vive em public (auth e SHARED_APP), entao um so usuario serve a todos os boxes.
@@ -363,6 +380,13 @@ TENANT_APPS = [
     # django.contrib.contenttypes duplicado em TENANT para FK per-tenant funcionar
     'django.contrib.contenttypes',
 
+    # O admin tambem precisa de django_admin_log no schema do tenant. Sem
+    # isso, uma acao feita com search_path=box_xxx resolve o ContentType
+    # local, mas tenta grava-lo no django_admin_log de public, cujo FK aponta
+    # para public.django_content_type. IDs divergentes viram IntegrityError e
+    # a propria publicacao do admin responde 500 no COMMIT.
+    'django.contrib.admin',
+
     # Âncora histórica de TODAS as migrations de domínio
     'boxcore.apps.BoxcoreConfig',
 
@@ -446,6 +470,9 @@ MIDDLEWARE = [
 
     # Auth do aluno — resolve tenant DO ALUNO antes de qualquer query de domínio (Sprint 4)
     'student_app.middleware.student_auth.StudentAuthMiddleware',
+
+    # O fence precisa rodar após a resolução do tenant para cobrir views e writes.
+    'control.write_fence_middleware.TenantWriteFenceMiddleware',
 ]
 
 STUDENT_LOGIN_URL = '/aluno/auth/login/'
@@ -470,18 +497,7 @@ PUBLIC_SCHEMA_NAME = 'public'
 
 # Roteador de banco obrigatório pelo django-tenants
 DATABASE_ROUTERS = ['django_tenants.routers.TenantSyncRouter']
-
-# django-tenants>=3.14 passou a reemitir `SET search_path` antes de toda query
-# (nao so' na troca de schema) por padrao — seguranca extra para quem reusa
-# conexao via pgbouncer em modo transaction pooling. Este projeto nao usa
-# pooling externo (CONN_MAX_AGE + conexao direta ao Postgres), e
-# TenantBySessionMiddleware ja' chama set_tenant()/set_schema_to_public() em
-# toda troca de schema de verdade (o cache interno e' invalidado nesse
-# momento) — TENANT_LIMIT_SET_CALLS restaura o comportamento anterior
-# (SET so' quando o schema muda), evitando dobrar o numero de statements por
-# query. Achado ao investigar a falha de tests/test_performance.py ao
-# atualizar Django 6.0.8->6.1.1 (exigiu django-tenants>=3.14).
-TENANT_LIMIT_SET_CALLS = True
+TENANT_LIMIT_SET_CALLS = True  # restaura SET search_path só na troca de schema (django-tenants>=3.14 reemite por query)
 
 ROOT_URLCONF = 'config.urls'
 
@@ -539,8 +555,7 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = '/static/'
-STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_DIRS = [path for path in [BASE_DIR / 'static'] if path.exists()]
+globals().update(build_release_path_settings(BASE_DIR))
 # 🚀 Cache Estratégico (Epic 8 Performance)
 # Aumentamos o TTL para 5 minutos (300s) para evitar recomputações frequentes de contagens pesadas no shell.
 SHELL_COUNTS_CACHE_TTL_SECONDS = env_int('SHELL_COUNTS_CACHE_TTL_SECONDS', 300)
@@ -549,7 +564,7 @@ STUDENT_HOME_CACHE_TTL_SECONDS = env_int('STUDENT_HOME_CACHE_TTL_SECONDS', 30)
 STUDENT_RM_CACHE_TTL_SECONDS = env_int('STUDENT_RM_CACHE_TTL_SECONDS', 300)
 STUDENT_WOD_CACHE_TTL_SECONDS = env_int('STUDENT_WOD_CACHE_TTL_SECONDS', 21600)
 STATIC_ASSET_SCAN_TTL_SECONDS = env_int('STATIC_ASSET_SCAN_TTL_SECONDS', 300)
-STATIC_ASSET_VERSION = env_str('STATIC_ASSET_VERSION', env_str('RENDER_GIT_COMMIT', '1'))
+STATIC_ASSET_VERSION = static_asset_version(os.environ)
 # URL publica do GPT customizado SmartPlan (configurar apos publicar no chat.openai.com).
 # Enquanto vazio, o card SmartPlan no editor mostra estado "em configuracao".
 SMARTPLAN_GPT_URL = env_str('SMARTPLAN_GPT_URL', '')
@@ -583,12 +598,69 @@ SECURITY_TRUSTED_PROXY_IPS = env_list('SECURITY_TRUSTED_PROXY_IPS')
 SECURITY_BLOCKED_IPS = env_list('SECURITY_BLOCKED_IPS')
 SECURITY_BLOCKED_IP_RANGES = env_list('SECURITY_BLOCKED_IP_RANGES')
 SECURITY_LOG_LEVEL = env_str('SECURITY_LOG_LEVEL', 'WARNING')
+# Sessao do corredor de treinos: PUBLIC_WORKOUT_SESSION_COOKIE_AGE, abaixo.
+# Esta (STUDENT_APP_SESSION_COOKIE_AGE) governa so o app do aluno de box.
 STUDENT_APP_SESSION_COOKIE_NAME = env_str('STUDENT_APP_SESSION_COOKIE_NAME', 'octobox_student_session')
 STUDENT_APP_SESSION_COOKIE_AGE = env_int('STUDENT_APP_SESSION_COOKIE_AGE', 604800)
+# Onda B1 do CORDA (docs/plans/public-workouts-produtizacao-corda.md, S2):
+# cookie proprio do corredor de treinos (/treinos/), nome/path/validade
+# independentes do app do aluno de box — mudar um nao afeta o outro.
+PUBLIC_WORKOUT_SESSION_COOKIE_AGE = env_int('PUBLIC_WORKOUT_SESSION_COOKIE_AGE', 2592000)
+# Onda B2 do CORDA (P8): guardrail de valor de cobranca no SERVICO, nao so
+# no form. Rede de seguranca ampla, nao o preco real (isso e decisao de
+# produto fora deste arquivo).
+PUBLIC_WORKOUT_PAYMENT_MIN_AMOUNT = env_str('PUBLIC_WORKOUT_PAYMENT_MIN_AMOUNT', '1.00')
+PUBLIC_WORKOUT_PAYMENT_MAX_AMOUNT = env_str('PUBLIC_WORKOUT_PAYMENT_MAX_AMOUNT', '2000.00')
+# Onda B2 do CORDA, Fatia B — checkout proprio do corredor (S3/D.000).
+# Reusa STRIPE_SECRET_KEY (mesma conta do box, decisao do Renan: sem
+# Connect Express enquanto for um personal so — C5). O price ID e o
+# webhook secret sao PROPRIOS: price porque e um produto Stripe diferente
+# (assinatura de consultoria, nao Early Adopter do box); secret porque e
+# um SEGUNDO endpoint no dashboard da Stripe (/treinos/stripe/webhook/),
+# e cada endpoint tem sua propria assinatura HMAC — nunca o mesmo valor
+# de STRIPE_WEBHOOK_SECRET (esse e do endpoint do box).
+PUBLIC_WORKOUT_STRIPE_PRICE_ID = env_str('PUBLIC_WORKOUT_STRIPE_PRICE_ID', '')
+# Entrega 5 (Escala, tier plumbing): um Price ID por tier. ESSENCIAL cai de
+# volta pro price antigo (PUBLIC_WORKOUT_STRIPE_PRICE_ID) quando a variavel
+# especifica nao esta setada — os 10 legados continuam usando exatamente o
+# mesmo Price ID de sempre, sem precisar reconfigurar nada no primeiro deploy.
+PUBLIC_WORKOUT_STRIPE_PRICE_ID_ESSENCIAL = env_str('PUBLIC_WORKOUT_STRIPE_PRICE_ID_ESSENCIAL', '') or PUBLIC_WORKOUT_STRIPE_PRICE_ID
+PUBLIC_WORKOUT_STRIPE_PRICE_ID_COMPLETO = env_str('PUBLIC_WORKOUT_STRIPE_PRICE_ID_COMPLETO', '')
+PUBLIC_WORKOUT_STRIPE_PRICE_ID_PREMIUM = env_str('PUBLIC_WORKOUT_STRIPE_PRICE_ID_PREMIUM', '')
+PUBLIC_WORKOUT_STRIPE_WEBHOOK_SECRET = env_str('PUBLIC_WORKOUT_STRIPE_WEBHOOK_SECRET', '')
+# Aceleracao operacional do Curva: rollout seguro e contrato versionado.
+PUBLIC_WORKOUT_FUNNEL_TRACKING_ENABLED = env_bool('PUBLIC_WORKOUT_FUNNEL_TRACKING_ENABLED', True)
+PUBLIC_WORKOUT_OPERATIONS_ENABLED = env_bool('PUBLIC_WORKOUT_OPERATIONS_ENABLED', False)
+PUBLIC_WORKOUT_CAPACITY_MODE = env_str('PUBLIC_WORKOUT_CAPACITY_MODE', 'observe')
+PUBLIC_WORKOUT_CAPACITY_MAX_UTILIZATION = float(env_str('PUBLIC_WORKOUT_CAPACITY_MAX_UTILIZATION', '0.85'))
+PUBLIC_WORKOUT_GROWTH_MIN_SLO_RATE = float(env_str('PUBLIC_WORKOUT_GROWTH_MIN_SLO_RATE', '0.95'))
+PUBLIC_WORKOUT_GROWTH_MIN_ATTRIBUTION_RATE = float(env_str('PUBLIC_WORKOUT_GROWTH_MIN_ATTRIBUTION_RATE', '0.70'))
+PUBLIC_WORKOUT_OFFER_VERSION = env_str('PUBLIC_WORKOUT_OFFER_VERSION', 'curva-2026-09-v1')
+PUBLIC_WORKOUT_SERVICE_POLICY_VERSION = env_str(
+    'PUBLIC_WORKOUT_SERVICE_POLICY_VERSION', 'curva-service-2026-09-v1'
+)
+PUBLIC_WORKOUT_TERMS_VERSION = env_str('PUBLIC_WORKOUT_TERMS_VERSION', '2026-09-20')
+PUBLIC_WORKOUT_PRIVACY_VERSION = env_str('PUBLIC_WORKOUT_PRIVACY_VERSION', '2026-09-20')
+PUBLIC_WORKOUT_PUBLIC_BASE_URL = env_str('PUBLIC_WORKOUT_PUBLIC_BASE_URL', '')
+# Quem recebe o aviso quando uma assinatura do corredor vira ACTIVE (venda
+# nova ou reativacao apos suspensao/atraso) — ver reactivate_subscription em
+# public_workouts/billing.py e notify_staff_new_subscription em notifications.py.
+PUBLIC_WORKOUT_STAFF_ALERT_EMAILS = env_list(
+    'PUBLIC_WORKOUT_STAFF_ALERT_EMAILS', 'renanfulas@outlook.com,giovannafontesrios@outlook.com'
+)
+# Login proprio da area interna do Curva (public_workouts/staff_auth.py e
+# o cockpit de analytics em student_identity/public_workout_views.py) —
+# NAO e o login de staff do OctoBox (access/, Membership por Box): o
+# corredor de treinos e um produto a parte, sem tenant/box, entao suas
+# duas unicas contas de operacao (Renan, Giovanna) nao passam por
+# auth.User nem pelo sistema de papeis do OctoBox. Credencial mora em
+# PublicWorkoutStaffCredential (banco), gerenciavel pelo Admin — sem
+# variavel de ambiente pra isso.
 STUDENT_OAUTH_PUBLIC_BASE_URL = env_str('STUDENT_OAUTH_PUBLIC_BASE_URL')
 STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY = env_str('STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY')
 STUDENT_WEB_PUSH_VAPID_PRIVATE_KEY = env_str('STUDENT_WEB_PUSH_VAPID_PRIVATE_KEY')
 STUDENT_WEB_PUSH_VAPID_CLAIMS_SUBJECT = env_str('STUDENT_WEB_PUSH_VAPID_CLAIMS_SUBJECT')
+PUBLIC_WORKOUT_PUSH_ALLOWED_HOSTS = env_str('PUBLIC_WORKOUT_PUSH_ALLOWED_HOSTS', '')
 STUDENT_GOOGLE_OAUTH_CLIENT_ID = env_str('STUDENT_GOOGLE_OAUTH_CLIENT_ID')
 STUDENT_GOOGLE_OAUTH_CLIENT_SECRET = env_str('STUDENT_GOOGLE_OAUTH_CLIENT_SECRET')
 STUDENT_APPLE_OAUTH_CLIENT_ID = env_str('STUDENT_APPLE_OAUTH_CLIENT_ID')
@@ -599,11 +671,24 @@ STUDENT_EMAIL_PROVIDER = env_str('STUDENT_EMAIL_PROVIDER', 'smtp')
 STUDENT_EMAIL_FROM = env_str('STUDENT_EMAIL_FROM')
 STUDENT_RESEND_API_KEY = env_str('STUDENT_RESEND_API_KEY')
 STUDENT_RESEND_WEBHOOK_SECRET = env_str('STUDENT_RESEND_WEBHOOK_SECRET')
+PAYMENT_NOTIFICATION_RESEND_WEBHOOK_SECRET = env_str('PAYMENT_NOTIFICATION_RESEND_WEBHOOK_SECRET')
 # Sem isto, o backend SMTP do Django nao aplica timeout nenhum ao socket —
 # um provedor de email travado prenderia a thread de envio (background ou
 # nao) para sempre. A confirmacao de pagamento e o onboarding do Early
 # Adopter passam por aqui (finance/payment_notifications.py, signup/services.py).
 EMAIL_TIMEOUT = env_int('EMAIL_TIMEOUT', 10)
+# EMAIL_HOST/PORT/USER/PASSWORD nunca eram lidos do .env — o backend SMTP do
+# Django caia sempre nos defaults hardcoded (localhost:25, sem credenciais),
+# que nao existem em nenhum ambiente real. So apareceu quando o primeiro
+# email de onboarding de verdade tentou sair em producao (2026-09-10):
+# "Connection refused". EMAIL_USE_SSL=True e o default porque o provedor
+# atual (Titan Email) so documenta porta 465/SSL, sem STARTTLS na 587.
+EMAIL_HOST = env_str('EMAIL_HOST', 'localhost')
+EMAIL_PORT = env_int('EMAIL_PORT', 25)
+EMAIL_HOST_USER = env_str('EMAIL_HOST_USER')
+EMAIL_HOST_PASSWORD = env_str('EMAIL_HOST_PASSWORD')
+EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', False)
+EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', False)
 STUDENT_INVITE_LANDING_RATE_LIMIT_WINDOW_SECONDS = env_int('STUDENT_INVITE_LANDING_RATE_LIMIT_WINDOW_SECONDS', 300)
 STUDENT_INVITE_LANDING_RATE_LIMIT_MAX_REQUESTS = env_int('STUDENT_INVITE_LANDING_RATE_LIMIT_MAX_REQUESTS', 20)
 STUDENT_OAUTH_CALLBACK_RATE_LIMIT_WINDOW_SECONDS = env_int('STUDENT_OAUTH_CALLBACK_RATE_LIMIT_WINDOW_SECONDS', 300)
@@ -647,6 +732,10 @@ ALERT_SIREN_HIGH_WEBHOOK_LIMIT_CAP = env_int('ALERT_SIREN_HIGH_WEBHOOK_LIMIT_CAP
 WOD_ACTION_TELEMETRY_ENABLED = env_bool('WOD_ACTION_TELEMETRY_ENABLED', True)
 WOD_ACTION_TELEMETRY_SAMPLE_RATE = env_float('WOD_ACTION_TELEMETRY_SAMPLE_RATE', 1.0)
 WOD_APPROVAL_POLICY = env_str('WOD_APPROVAL_POLICY', 'strict')
+# Kill switch for the structural Smart Paste normalizer. Keep disabled until
+# provider quality, latency/cost and recovery UX pass the staging rollout gate.
+WOD_WEEKLY_NORMALIZER_ENABLED = env_bool('WOD_WEEKLY_NORMALIZER_ENABLED', False)
+WOD_WEEKLY_NORMALIZER_BOXES = env_list('WOD_WEEKLY_NORMALIZER_BOXES')
 
 # 🔒 Segurança Institucional White Hat (Bug Bounty Fixes)
 # Força o browser do cliente a nunca se conectar com HTTP por 1 ano (prevenindo mitm_downgrade)

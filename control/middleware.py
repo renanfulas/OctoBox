@@ -32,6 +32,7 @@ from django.db import connection
 from django.http import HttpResponseForbidden
 from django.shortcuts import redirect
 from django_tenants.utils import get_public_schema_name
+from shared_support.tenant_logging import tenant_log_ref
 
 logger = logging.getLogger('control.middleware')
 
@@ -87,10 +88,21 @@ PUBLIC_SCHEMA_PATHS = (
     # Sem isso, TenantBySessionMiddleware redirecionaria alunos anonimos
     # para /login/ (staff) antes do StudentAuthMiddleware rodar.
     '/aluno/',
-    # PWA publica de workouts: rotas /renan/<slug> e /renan/<slug>/sw.js
+    # PWA publica de workouts (dono: public_workouts/ + student_app/views/
+    # public_workout_views.py): rotas /renan/<slug> e /renan/<slug>/sw.js
     # sao paginas estaticas-ish acessadas SEM login (PWA pessoal por aluno).
     # Sem isso, TenantBySessionMiddleware redireciona anonimo para /login/.
     '/renan/',
+    # Login e webhook do corredor de treinos (dono: student_identity/
+    # public_workout_login.py, Onda B1 do CORDA) — nao pertencem ao
+    # namespace de um personal especifico, por isso ficam fora de /renan/.
+    '/treinos/',
+    # Telas internas de operacao do corredor (fila de ativacao etc.,
+    # public_workouts/views.py) — login PROPRIO (staff_auth.py), sem
+    # Box/Membership: o corredor nao e' o produto multi-tenant do OctoBox,
+    # entao nao pode depender de TenantBySessionMiddleware resolver tenant
+    # nenhum pra essas duas contas (Renan, Giovanna) entrarem.
+    '/public-workouts/',
     '/static/',
     '/favicon.ico',
     '/__debug__/',            # django-debug-toolbar
@@ -179,11 +191,7 @@ class TenantBySessionMiddleware:
             if has_membership or request.user.is_superuser:
                 return redirect(f'/box/?{REDIRECT_FIELD_NAME}={request.path}')
 
-            logger.warning(
-                'TenantBySessionMiddleware: user=%s sem Box resolvido para path=%s',
-                request.user.pk,
-                request.path,
-            )
+            logger.warning('tenant_by_session_box_unresolved')
             return HttpResponseForbidden('Nenhum box associado a este usuário.')
 
         # Onda 1c: expõe o Membership do box ativo em request.user para
@@ -209,7 +217,15 @@ class TenantBySessionMiddleware:
     # ------------------------------------------------------------------
 
     def _is_public_path(self, path: str) -> bool:
-        if any(path.startswith(prefix) for prefix in PUBLIC_SCHEMA_PATHS):
+        # Toda entrada em PUBLIC_SCHEMA_PATHS termina em '/' -- sem o
+        # `path == prefix.rstrip('/')`, a versao sem barra final (ex.:
+        # '/treinos', que chega antes do APPEND_SLASH do Django decidir
+        # qualquer coisa) nunca batia no startswith e caia como privada,
+        # redirecionando pro login em vez de deixar o Django resolver o slash.
+        if any(
+            path.startswith(prefix) or path == prefix.rstrip('/')
+            for prefix in PUBLIC_SCHEMA_PATHS
+        ):
             return True
         return path in PUBLIC_SCHEMA_EXACT_PATHS
 
@@ -280,8 +296,8 @@ class TenantBySessionMiddleware:
                 else:
                     # Box na session mas user não tem mais Membership → limpar session
                     logger.warning(
-                        'active_box_id=%s na session mas user=%s sem Membership — limpando.',
-                        active_box_id, request.user.pk,
+                        'active_box_membership_missing box_ref=%s action=session_cleared',
+                        tenant_log_ref(box),
                     )
                     del request.session['active_box_id']
             except Box.DoesNotExist:
@@ -300,7 +316,7 @@ class TenantBySessionMiddleware:
                 request.session['active_box_id'] = membership.box_id
                 request._resolved_membership = membership
                 return membership.box
-        except Exception:
-            logger.exception('Erro ao resolver Membership para user=%s', request.user.pk)
+        except Exception as exc:
+            logger.error('membership_resolution_failed error_type=%s', type(exc).__name__)
 
         return None
