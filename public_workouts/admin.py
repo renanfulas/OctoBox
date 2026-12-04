@@ -176,9 +176,17 @@ class PublicWorkoutMovementAdmin(admin.ModelAdmin):
     PublicWorkoutMovement/model. Esta tela existe pra essa revisão não
     depender de shell/SQL direto: edita `movement_pattern`/`status` na
     própria listagem, e a ação em lote promove os que já foram conferidos.
+
+    `musclewiki_suggestions` poupa a busca manual no site: fuzzy match (via
+    knowledge.musclewiki_catalog, semeado por `scrape_musclewiki_catalog`)
+    contra o catálogo local do MuscleWiki. Só sugere — nunca preenche
+    `reference_url` sozinho, o link certo continua sendo escolha do coach.
     """
 
-    list_display = ('slug', 'label_pt', 'modality', 'movement_pattern', 'status', 'reference_link', 'updated_at')
+    list_display = (
+        'slug', 'label_pt', 'modality', 'movement_pattern', 'status',
+        'reference_link', 'musclewiki_suggestions', 'updated_at',
+    )
     list_display_links = ('slug',)
     list_editable = ('label_pt', 'movement_pattern', 'status')
     list_filter = ('status', 'modality')
@@ -192,6 +200,21 @@ class PublicWorkoutMovementAdmin(admin.ModelAdmin):
         if not obj.reference_url:
             return '—'
         return format_html('<a href="{}" target="_blank" rel="noopener">abrir</a>', obj.reference_url)
+
+    @admin.display(description='Sugestões MuscleWiki')
+    def musclewiki_suggestions(self, obj):
+        if obj.reference_url:
+            return '—'
+        from knowledge.musclewiki_catalog import fuzzy_match_candidates
+
+        candidates = fuzzy_match_candidates(obj.label_pt or obj.label_en, limit=3)
+        if not candidates:
+            return '—'
+        return format_html_join(
+            ' · ',
+            '<a href="{}" target="_blank" rel="noopener" title="score {}">{}</a>',
+            ((c['url'], c['score'], c['name']) for c in candidates),
+        )
 
     @admin.action(description='Promover selecionados para "active" (confirma a classificação)')
     def promote_to_active(self, request, queryset):
