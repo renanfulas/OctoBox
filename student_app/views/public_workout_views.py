@@ -26,10 +26,10 @@ from __future__ import annotations
 import json
 
 from django.conf import settings
+from django.db import IntegrityError
 from django.http import Http404, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import redirect
-from django.template import TemplateDoesNotExist
 from django.template.loader import render_to_string
 from django.views.generic import View
 
@@ -39,13 +39,14 @@ from public_workouts.catalog import (
 )
 from .public_workout_pwa import (
     PUBLIC_WORKOUT_SCOPE, PUBLIC_WORKOUT_OFFLINE_URL, PUBLIC_WORKOUT_CACHE_EPOCH,
-    PUBLIC_WORKOUT_ICON_192, PUBLIC_WORKOUT_ICON_512,
+    PUBLIC_WORKOUT_OFFLINE_SCOPE_HEADER, PUBLIC_WORKOUT_ICON_192, PUBLIC_WORKOUT_ICON_512,
     PUBLIC_WORKOUT_ICON_MASKABLE_512, PUBLIC_WORKOUT_APPLE_TOUCH_ICON,
     PUBLIC_WORKOUT_STATIC_ASSETS, PUBLIC_WORKOUT_STYLESHEETS, PUBLIC_WORKOUT_SCRIPTS,
     PUBLIC_WORKOUT_UNIFIED_TEMPLATE_STYLESHEETS, PUBLIC_WORKOUT_UNIFIED_TEMPLATE_SCRIPTS,
     public_workout_asset_version, PublicWorkoutManifestView,
     PublicWorkoutServiceWorkerView, PublicWorkoutOfflineView,
 )
+from .public_workout_offline_telemetry import log_offline_sync_lag
 from .public_workout_access import (
     PUBLIC_WORKOUT_OWNER_COOKIE, PUBLIC_WORKOUT_OWNER_COOKIE_SALT,
     PUBLIC_WORKOUT_OWNER_COOKIE_MAX_AGE, _synthesize_public_workout_plan,
@@ -55,244 +56,12 @@ from .public_workout_access import (
 )
 
 
-# Presente em qualquer pagina que estenda public_workouts/_base.html —
-# usado para distinguir template convertido de arquivo legado (ver baixo).
-_SHARED_BASE_MARKER = 'id="public-workout-install"'
-
-_LEGACY_VIEWPORT_MARKERS = (
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-)
-
-_LEGACY_INSTALL_PROMPT_MARKUP = """
-<style>
-.public-workout-install{
-  position:fixed;
-  right:16px;
-  bottom:16px;
-  z-index:9999;
-  display:none;
-  align-items:center;
-  gap:10px;
-  max-width:min(320px,calc(100vw - 32px));
-  padding:12px 14px;
-  border-radius:18px;
-  background:rgba(17,32,59,.94);
-  color:#fff;
-  box-shadow:0 16px 34px rgba(15,23,42,.28);
-  font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-}
-.public-workout-install.is-visible{display:flex}
-.public-workout-install__copy{font-size:13px;line-height:1.35}
-.public-workout-install__button{
-  border:0;
-  border-radius:999px;
-  padding:10px 14px;
-  background:#f5efe4;
-  color:#11203b;
-  font-weight:700;
-  font-size:13px;
-  cursor:pointer;
-  white-space:nowrap;
-}
-@media (max-width: 640px){
-  .public-workout-install{
-    left:12px;
-    right:12px;
-    bottom:12px;
-    max-width:none;
-  }
-}
-</style>
-<div class="public-workout-install" id="public-workout-install" aria-live="polite">
-  <div class="public-workout-install__copy" id="public-workout-install-copy"></div>
-  <button class="public-workout-install__button" id="public-workout-install-button" type="button"></button>
-</div>
-""".strip()
-
-_LEGACY_SW_REGISTRATION_SCRIPT = """
-<script>
-(function () {
-  var installPrompt = null;
-  var installRoot = document.getElementById('public-workout-install');
-  var installCopy = document.getElementById('public-workout-install-copy');
-  var installButton = document.getElementById('public-workout-install-button');
-  var isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-  var isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
-
-  function showInstall(copy, buttonLabel, onClick) {
-    if (!installRoot || !installCopy || !installButton || isStandalone) {
-      return;
-    }
-    installCopy.textContent = copy;
-    installButton.textContent = buttonLabel;
-    installButton.onclick = onClick;
-    installRoot.classList.add('is-visible');
-  }
-
-  if (!('serviceWorker' in navigator)) {
-    if (isIos) {
-      showInstall('No iPhone/iPad, toque em Compartilhar e depois em Adicionar \\u00e0 Tela de In\\u00edcio.', 'Entendi', function () {
-        installRoot.classList.remove('is-visible');
-      });
-    }
-    return;
-  }
-
-  if (isIos) {
-    showInstall('No iPhone/iPad, toque em Compartilhar e depois em Adicionar \\u00e0 Tela de In\\u00edcio.', 'Entendi', function () {
-      installRoot.classList.remove('is-visible');
-    });
-  }
-
-  window.addEventListener('beforeinstallprompt', function (event) {
-    event.preventDefault();
-    installPrompt = event;
-    showInstall('Instale este treino na tela inicial para abrir como app, sem login.', 'Instalar app', function () {
-      if (!installPrompt) {
-        return;
-      }
-      installPrompt.prompt();
-      installPrompt.userChoice.finally(function () {
-        installPrompt = null;
-        installRoot.classList.remove('is-visible');
-      });
-    });
-  });
-
-  window.addEventListener('appinstalled', function () {
-    if (installRoot) {
-      installRoot.classList.remove('is-visible');
-    }
-  });
-
-  window.addEventListener('load', function () {
-    var ownSlug = (document.body.getAttribute('data-plan-slug') || '');
-    navigator.serviceWorker
-      .register('/renan/sw.js?slug=' + encodeURIComponent(ownSlug), { scope: '/renan/' })
-      .catch(function () {
-        // O treino continua abrindo mesmo sem o service worker.
-      });
-  });
-})();
-</script>
-""".strip()
-
-
-def _inject_public_workout_pwa(html: str, plan: PublicWorkoutPlan, asset_version: str) -> str:
-    """Injeta manifest, instalacao e service worker em shells legados.
-
-    O template unificado inclui esses recursos diretamente; esta funcao
-    atende aos arquivos HTML antigos que nao compartilham uma base.
-
-    Tambem injeta CSS/JS da aba Avaliacoes (public_workouts app): arquivos
-    legados nao consomem `stylesheet_urls`/`app.js` do design system
-    compartilhado (nao tem `{% for %}` nenhum, sao HTML cru), entao esses
-    dois assets especificos precisam de link/script proprios aqui — e
-    `data-plan-slug` no <body>, que e como assessments.js descobre qual
-    plano buscar em /renan/<slug>/avaliacoes.json.
-    """
-    head_injection_lines = [
-        f'<meta name="theme-color" content="{plan.theme_color}">',
-        '<meta name="mobile-web-app-capable" content="yes">',
-        '<meta name="apple-mobile-web-app-capable" content="yes">',
-        '<meta name="apple-mobile-web-app-status-bar-style" content="default">',
-        f'<meta name="apple-mobile-web-app-title" content="{plan.title}">',
-        f'<link rel="manifest" href="{plan.manifest_url}">',
-        f'<link rel="apple-touch-icon" href="{PUBLIC_WORKOUT_APPLE_TOUCH_ICON}">',
-        '<link rel="icon" href="/static/images/student-app-icon.svg" type="image/svg+xml">',
-        f'<link rel="icon" href="{PUBLIC_WORKOUT_ICON_192}" sizes="192x192" type="image/png">',
-    ]
-    # Entrega 4: workout.html (template unico) ja inclui assessments.css
-    # direto no <head> via {% static %} — injetar de novo duplicaria o
-    # <link>. Os 10 arquivos legados nunca tem essa string (e por isso esta
-    # injecao existe), entao a guarda nao muda nada pra eles.
-    if 'assessments.css' not in html:
-        head_injection_lines.append(
-            f'<link rel="stylesheet" href="/static/css/public_workouts/assessments.css?v={asset_version}">'
-        )
-    head_injection = '\n'.join(head_injection_lines)
-    for marker in _LEGACY_VIEWPORT_MARKERS:
-        if marker in html:
-            html = html.replace(marker, f'{marker}\n{head_injection}', 1)
-            break
-
-    if 'data-plan-slug=' not in html:
-        html = html.replace('<body>', f'<body data-plan-slug="{plan.slug}">', 1)
-
-    if "navigator.serviceWorker.register('/renan/sw.js'" not in html:
-        html = html.replace(
-            '</body>',
-            f'{_LEGACY_INSTALL_PROMPT_MARKUP}\n{_LEGACY_SW_REGISTRATION_SCRIPT}\n</body>',
-            1,
-        )
-
-    if 'assessments-report.js' not in html:
-        html = html.replace(
-            '</body>',
-            f'<script src="/static/js/public_workouts/assessments-report.js?v={asset_version}"></script>\n</body>',
-            1,
-        )
-    if 'assessments.js' not in html:
-        html = html.replace(
-            '</body>',
-            f'<script src="/static/js/public_workouts/assessments.js?v={asset_version}"></script>\n</body>',
-            1,
-        )
-    return html
-
-
-def _render_legacy_template_html(plan_slug: str) -> str:
-    """Renderiza a pagina do plano a partir do arquivo HTML por-cliente
-    (bruno.html etc.) — mecanismo original, mantido para os slugs que
-    ainda nao foram cortados pra `workout.html` (ver `_legacy_template_slugs`).
-
-    O <head>, o prompt de instalacao e o registro do service worker vem
-    de public_workouts/_base.html PARA TEMPLATES CONVERTIDOS. Arquivos
-    ainda nao convertidos (ver `_inject_legacy_pwa_head`) continuam
-    recebendo isso por substituicao de string, como era antes.
-
-    render_to_string SEM request de proposito: render(request, ...)
-    dispararia access.context_processors.role_navigation, que consulta o
-    banco com usuario anonimo no schema public. Ver pwa_views.py.
-    """
-    plan = _get_public_workout_entry(plan_slug)
-    asset_version = public_workout_asset_version()
-    try:
-        html = render_to_string(
-            f'public_workouts/{plan.template_file}',
-            {
-                'plan': plan,
-                'stylesheet_urls': PUBLIC_WORKOUT_STYLESHEETS,
-                'static_asset_version': asset_version,
-                'apple_touch_icon': PUBLIC_WORKOUT_APPLE_TOUCH_ICON,
-                'icon_192': PUBLIC_WORKOUT_ICON_192,
-            },
-        )
-    except TemplateDoesNotExist:
-        raise Http404('Arquivo de treino publico indisponivel.')
-
-    if _SHARED_BASE_MARKER not in html:
-        html = _inject_public_workout_pwa(html, plan, asset_version)
-    return html
-
-
-def _legacy_template_slugs() -> frozenset[str]:
-    """Escape hatch de rollout canario / kill switch (Entrega 4): slug
-    listado aqui continua no arquivo legado mesmo com `PublicWorkoutProgram`
-    ativo. Reverte por env var + restart, sem deploy — ver
-    `PUBLIC_WORKOUT_LEGACY_TEMPLATE_SLUGS` em config/settings/base.py."""
-    return getattr(settings, 'PUBLIC_WORKOUT_LEGACY_TEMPLATE_SLUGS', frozenset())
-
-
 def _render_public_workout_html(
-    plan_slug: str, *, account_id: int | None = None, push_identity_verified: bool = False,
+    plan_slug: str, *, account_id: int | None = None,
 ) -> str:
-    """Renderiza `/renan/<slug>` — Entrega 4: template unico
-    (`public_workouts/workout.html`) quando o slug tem `PublicWorkoutProgram`
-    ativo e nao esta na lista de escape; senao cai no arquivo legado
-    por-cliente (`_render_legacy_template_html`), mesmo comportamento de
-    sempre.
+    """Renderiza `/renan/<slug>` pelo template unico (`public_workouts/workout.html`).
+    Os arquivos HTML por aluno foram removidos: sem `PublicWorkoutProgram`
+    ativo nao ha pagina (PublicWorkoutDetailView leva o dono a Minha conta).
 
     Import tardio de `public_workouts.services`: este modulo e importado
     POR `public_workouts` (`PUBLIC_WORKOUT_LIBRARY`), um import no topo
@@ -319,8 +88,8 @@ def _render_public_workout_html(
     )
 
     program = get_active_program(slug=plan.slug)
-    if program is None or plan.slug in _legacy_template_slugs():
-        return _render_legacy_template_html(plan_slug)
+    if program is None:
+        raise Http404('Treino publico nao encontrado.')
 
     guided_session = None
     if account_id is not None:
@@ -421,7 +190,7 @@ def _render_public_workout_html(
         'show_onboarding_wizard': show_onboarding_wizard,
         'push_public_key': getattr(settings, 'STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY', '').strip(),
         'push_configured': curva_push_configured(),
-        'push_identity_verified': push_identity_verified,
+        'coach_voice_enabled': coach_voice_enabled_for(plan.slug),
     })
 
 
@@ -439,6 +208,27 @@ def _render_payment_blocked_html(plan: PublicWorkoutPlan) -> str:
     })
 
 
+def _public_workout_login_redirect(plan_slug: str):
+    response = redirect(f'/treinos/login?next=/renan/{plan_slug}')
+    response['X-Robots-Tag'] = 'noindex, nofollow'
+    return response
+
+
+def coach_voice_enabled_for(plan_slug: str) -> bool:
+    """Coach de voz: ligado para todos pela flag geral, ou só para os planos do beta."""
+    if getattr(settings, 'CURVA_COACH_VOICE_ENABLED', False):
+        return True
+    return plan_slug in getattr(settings, 'CURVA_COACH_VOICE_PLANS', ())
+
+
+def _private_public_workout_response(html: str) -> HttpResponse:
+    """Pagina pessoal do aluno: nunca em cache compartilhado nem em buscador."""
+    response = HttpResponse(html)
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Robots-Tag'] = 'noindex, nofollow'
+    return response
+
+
 class PublicWorkoutDetailView(View):
     def get(self, request, plan_slug, *args, **kwargs):
         plan = _get_public_workout_entry(plan_slug)
@@ -454,11 +244,11 @@ class PublicWorkoutDetailView(View):
         )
         from student_identity.public_workout_session import get_public_workout_account_id_from_request
 
-        protected_subscription = PublicWorkoutSubscription.objects.filter(
-            plan_slug=plan.slug, requires_login=True
-        ).first()
-        if protected_subscription is not None and get_public_workout_account_id_from_request(request) is None:
-            return redirect(f'/treinos/login?next=/renan/{plan.slug}')
+        # A pagina traz nome, avaliacao corporal e historico do aluno: posse
+        # do link nao prova identidade (o slug e' o primeiro nome). Todo
+        # slug exige sessao de login, com ou sem `requires_login`.
+        if get_public_workout_account_id_from_request(request) is None:
+            return _public_workout_login_redirect(plan.slug)
         _confirm_ownership_or_404(request, plan.slug)
         # get_token() marca o cookie CSRF pra ser enviado na resposta —
         # sem isso, o cookie nunca nasce aqui (nenhum template desta pagina
@@ -469,31 +259,12 @@ class PublicWorkoutDetailView(View):
 
         get_token(request)
 
-        # Entrega 4: os clientes legados nunca passaram pelo fluxo de
-        # login por token (/treinos/login) — foram onboardados manuais
-        # antes dele existir. Sem sessao B1 ja ativa, resolve a conta pela
-        # PublicWorkoutSubscription do proprio slug (get_or_create feito
-        # uma vez via seed_legacy_workout_accounts) e ja estabelece a
-        # sessao nesta mesma visita — mesmo modelo de confianca que o B0
-        # ja usa hoje (posse do link prova identidade; fase B de login
-        # obrigatorio ainda nao esta ligada, ver docstring do B0 acima).
-        from public_workouts.models import PublicWorkoutSubscription, PublicWorkoutSubscriptionStatus
-        from student_identity.public_workout_session import (
-            attach_public_workout_session_cookie,
-            get_public_workout_account_id_from_request,
-            get_verified_public_workout_account_id_from_request,
-            renew_public_workout_session_cookie_if_stale,
-        )
+        # Os clientes legados (seed_legacy_workout_accounts) entram pelo
+        # mesmo login por e-mail dos demais; a sessao ja foi exigida acima.
+        from public_workouts.models import PublicWorkoutSubscriptionStatus
+        from student_identity.public_workout_session import renew_public_workout_session_cookie_if_stale
 
         account_id = get_public_workout_account_id_from_request(request)
-        had_session = account_id is not None
-        if account_id is None:
-            subscription = (
-                PublicWorkoutSubscription.objects.filter(plan_slug=plan.slug)
-                .values_list('account_id', flat=True)
-                .first()
-            )
-            account_id = subscription
 
         # Pagamento bloqueado: tela dedicada (nao 404) — ver docstring de
         # _render_payment_blocked_html. So' se aplica quando EXISTE
@@ -507,27 +278,40 @@ class PublicWorkoutDetailView(View):
             .exists()
         )
         if blocking_subscription:
-            response = HttpResponse(_render_payment_blocked_html(plan))
-            response['Cache-Control'] = 'private, no-store'
-            if account_id is not None and not had_session:
-                attach_public_workout_session_cookie(response, account_id=account_id)
-            elif had_session:
-                renew_public_workout_session_cookie_if_stale(request, response)
+            response = _private_public_workout_response(_render_payment_blocked_html(plan))
+            return renew_public_workout_session_cookie_if_stale(request, response)
+
+        from public_workouts.services import get_active_program
+
+        if get_active_program(slug=plan.slug) is None:
+            # Pago e logado, mas o programa ainda nao foi publicado: Minha conta
+            # mostra "programa em preparacao" em vez de uma pagina vazia.
+            response = redirect('public-workout-account')
+            response['X-Robots-Tag'] = 'noindex, nofollow'
             return response
 
         # O cliente do PWA envia POSTs JSON para sessão/push via cookie CSRF.
         # Força o cookie também nas páginas renderizadas por render_to_string.
         get_token(request)
-        verified_account_id = get_verified_public_workout_account_id_from_request(request)
-        response = HttpResponse(_render_public_workout_html(
+        response = _private_public_workout_response(_render_public_workout_html(
             plan_slug, account_id=account_id,
-            push_identity_verified=verified_account_id is not None and verified_account_id == account_id,
         ))
-        response['Cache-Control'] = 'private, no-store'
+        # F1 offline-first: único ponto que autoriza o service worker a guardar
+        # esta página no IndexedDB do aparelho (nunca no Cache Storage, A4).
+        # Só a página real do dono logado leva a marca; qualquer outra resposta
+        # deste caminho (login, 404, pagamento bloqueado) faz o SW apagar a cópia.
+        if account_id is not None:
+            response[PUBLIC_WORKOUT_OFFLINE_SCOPE_HEADER] = str(account_id)
         opened_subscription = PublicWorkoutSubscription.objects.select_related('account').filter(
             plan_slug=plan.slug, account_id=account_id,
         ).first()
         if opened_subscription is not None:
+            from public_workouts.coach_analytics import record_program_open
+
+            record_program_open(
+                account=opened_subscription.account, plan_slug=plan.slug,
+                user_agent=request.META.get('HTTP_USER_AGENT', ''),
+            )
             active_program = PublicWorkoutProgram.objects.filter(
                 slug=plan.slug, is_active=True,
             ).first()
@@ -544,13 +328,10 @@ class PublicWorkoutDetailView(View):
                 subscription=opened_subscription,
                 tier=opened_subscription.tier,
             )
-        if account_id is not None and not had_session:
-            attach_public_workout_session_cookie(response, account_id=account_id)
-        elif had_session:
-            renew_public_workout_session_cookie_if_stale(request, response)
-        # B0: quem abre a pagina prova posse do link — e o que autoriza a
-        # leitura de /avaliacoes.json a seguir. Cookie por instancia, nao
-        # global: cada slug so autoriza a si mesmo.
+        renew_public_workout_session_cookie_if_stale(request, response)
+        # B0: so o dono logado chega aqui — e o que autoriza a leitura de
+        # /avaliacoes.json a seguir. Cookie por instancia, nao global: cada
+        # slug so autoriza a si mesmo.
         response.set_signed_cookie(
             PUBLIC_WORKOUT_OWNER_COOKIE,
             plan.slug,
@@ -608,6 +389,12 @@ class PublicWorkoutPreviewView(View):
         if program is None:
             raise Http404('Treino publico nao encontrado.')
 
+        from student_identity.public_workout_session import get_public_workout_account_id_from_request
+
+        # Mesma regra da rota real: o cookie de posse abaixo libera
+        # /avaliacoes.json, entao nunca sai para visitante sem login.
+        if get_public_workout_account_id_from_request(request) is None:
+            return _public_workout_login_redirect(plan_slug)
         _confirm_login_session_owns_slug_or_404(request, plan_slug)
 
         # Mesmo cookie de posse do B0 que PublicWorkoutDetailView ja seta —
@@ -618,8 +405,6 @@ class PublicWorkoutPreviewView(View):
         from django.middleware.csrf import get_token
 
         get_token(request)
-
-        from student_identity.public_workout_session import get_public_workout_account_id_from_request
 
         account_id = get_public_workout_account_id_from_request(request)
         load_history: list = []
@@ -663,8 +448,9 @@ class PublicWorkoutPreviewView(View):
             'account_email': account_email,
             'push_public_key': getattr(settings, 'STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY', '').strip(),
             'push_configured': curva_push_configured(),
+            'coach_voice_enabled': coach_voice_enabled_for(plan_slug),
         })
-        response = HttpResponse(html)
+        response = _private_public_workout_response(html)
         response.set_signed_cookie(
             PUBLIC_WORKOUT_OWNER_COOKIE,
             plan_slug,
@@ -797,6 +583,7 @@ class PublicWorkoutOnboardingCompleteView(View):
             return JsonResponse({'error': 'login necessario'}, status=401)
 
         _confirm_login_session_owns_slug_or_404(request, plan.slug)
+        log_offline_sync_lag(request, 'onboarding')
 
         PublicWorkoutAccount.objects.filter(
             pk=account_id, onboarding_completed_at__isnull=True,
@@ -1054,6 +841,7 @@ class PublicWorkoutRecordLoadView(View):
             return JsonResponse({'error': 'login necessario'}, status=401)
 
         _confirm_login_session_owns_slug_or_404(request, plan.slug)
+        log_offline_sync_lag(request, 'load')
 
         try:
             payload = json.loads(request.body.decode('utf-8') or '{}')
@@ -1177,6 +965,7 @@ class PublicWorkoutRecordAssessmentView(View):
             return JsonResponse({'error': 'login necessario'}, status=401)
 
         _confirm_login_session_owns_slug_or_404(request, plan.slug)
+        log_offline_sync_lag(request, 'assessment')
 
         try:
             payload = json.loads(request.body.decode('utf-8') or '{}')
@@ -1195,6 +984,11 @@ class PublicWorkoutRecordAssessmentView(View):
         weight_kg = payload.get('weight_kg')
         measurements = payload.get('measurements')
         skinfolds = payload.get('skinfolds')
+        # F2 offline-first: chave da fila offline (offline-data.js); opcional
+        # para quem posta online sem ela.
+        idempotency_key = payload.get('idempotency_key') or None
+        if idempotency_key is not None and (not isinstance(idempotency_key, str) or len(idempotency_key) > 64):
+            return JsonResponse({'error': 'idempotency_key invalida'}, status=400)
         if not measured_at:
             return JsonResponse({'error': 'measured_at e obrigatorio'}, status=400)
         if measurements is not None and not isinstance(measurements, dict):
@@ -1286,10 +1080,14 @@ class PublicWorkoutRecordAssessmentView(View):
                 notes=notes,
                 sex=profile['sex'] or '',
                 height_cm=profile['height_cm'],
+                idempotency_key=idempotency_key,
                 **body_fat_kwargs,
             )
         except (AssessmentValueError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
+        except IntegrityError:
+            # Chave já usada por OUTRO aluno: nunca devolve a avaliação dele.
+            return JsonResponse({'error': 'idempotency_key ja usada'}, status=409)
 
         return JsonResponse(result, status=200)
 

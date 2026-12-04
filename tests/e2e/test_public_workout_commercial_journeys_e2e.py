@@ -72,7 +72,7 @@ def test_canceled_customer_renews_authenticated_without_login_loop(
     try:
         page.context.add_cookies([{
             'name': PUBLIC_WORKOUT_SESSION_COOKIE_NAME,
-            'value': build_public_workout_session_value(account_id=account.pk),
+            'value': build_public_workout_session_value(account_id=account.pk, identity_verified=True),
             'url': live_server.url,
         }])
         page.goto(f'{live_server.url}/treinos/')
@@ -106,7 +106,7 @@ def test_active_customer_opens_billing_portal_to_change_plan(
     try:
         page.context.add_cookies([{
             'name': PUBLIC_WORKOUT_SESSION_COOKIE_NAME,
-            'value': build_public_workout_session_value(account_id=account.pk),
+            'value': build_public_workout_session_value(account_id=account.pk, identity_verified=True),
             'url': live_server.url,
         }])
         page.goto(f'{live_server.url}/treinos/minha-conta')
@@ -171,10 +171,20 @@ def test_legacy_active_customer_with_custom_price_starts_checkout_from_the_app(
     try:
         page.context.add_cookies([{
             'name': PUBLIC_WORKOUT_SESSION_COOKIE_NAME,
-            'value': build_public_workout_session_value(account_id=account.pk),
+            'value': build_public_workout_session_value(account_id=account.pk, identity_verified=True),
             'url': live_server.url,
         }])
         page.goto(f'{live_server.url}/renan/bruno')
+
+        # The first-login tutorial is intentionally modal. Close it through
+        # the real control before testing the billing tab beneath the overlay.
+        wizard = page.locator('[data-onboarding-wizard]')
+        if wizard.get_attribute('data-onboarding-autostart') == 'true':
+            close_tutorial = wizard.get_by_role('button', name='Fechar tutorial')
+            expect(close_tutorial).to_be_visible()
+            close_tutorial.click()
+            expect(wizard).to_be_hidden()
+
         page.locator('[data-workout-tab-target="workout-panel-perfil"]').click()
 
         pagamentos = page.locator('[data-workout-start-custom-checkout]')
@@ -214,10 +224,20 @@ def test_legacy_active_customer_without_custom_price_sees_talk_to_renan_message(
     try:
         page.context.add_cookies([{
             'name': PUBLIC_WORKOUT_SESSION_COOKIE_NAME,
-            'value': build_public_workout_session_value(account_id=account.pk),
+            'value': build_public_workout_session_value(account_id=account.pk, identity_verified=True),
             'url': live_server.url,
         }])
         page.goto(f'{live_server.url}/renan/bruno')
+
+        # A new account may start with the first-login tutorial open; dismiss
+        # its modal overlay before asserting the billing tab beneath it.
+        wizard = page.locator('[data-onboarding-wizard]')
+        if wizard.get_attribute('data-onboarding-autostart') == 'true':
+            close_tutorial = wizard.get_by_role('button', name='Fechar tutorial')
+            expect(close_tutorial).to_be_visible()
+            close_tutorial.click()
+            expect(wizard).to_be_hidden()
+
         page.locator('[data-workout-tab-target="workout-panel-perfil"]').click()
 
         perfil_panel = page.locator('#workout-panel-perfil')

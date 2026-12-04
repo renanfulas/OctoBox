@@ -58,15 +58,7 @@
                         data-display-target="smart-paste-target-week-display"
                     >
                     <div id="smart-paste-target-week-display" class="smart-paste-date-display">{{ target_week_display }}</div>
-                    <button class="button tertiary smart-paste-date-trigger" type="button" data-smart-date-button>Abrir calendario</button>
-                    <input
-                        type="date"
-                        id="smart-paste-target-week-picker"
-                        class="smart-paste-native-picker"
-                        value="{{ target_week_picker }}"
-                        tabindex="-1"
-                        aria-hidden="true"
-                    >
+                    {% include "operations/includes/wod_smart_paste_native_picker.html" with picker_id="smart-paste-target-week-picker" picker_value=target_week_picker picker_label="Abrir calendário" picker_aria_label="Selecionar semana de destino no calendário" only %}
                 </div>
             </label>
             {% endwith %}
@@ -85,15 +77,7 @@
                         data-display-target="smart-paste-target-week-display"
                     >
                     <div id="smart-paste-target-week-display" class="smart-paste-date-display">{{ projection_form.initial.target_week_start }}</div>
-                    <button class="button tertiary smart-paste-date-trigger" type="button" data-smart-date-button>Abrir calendario</button>
-                    <input
-                        type="date"
-                        id="smart-paste-target-week-picker"
-                        class="smart-paste-native-picker"
-                        value="{{ weekly_plan.week_start|date:'Y-m-d' }}"
-                        tabindex="-1"
-                        aria-hidden="true"
-                    >
+                    {% include "operations/includes/wod_smart_paste_native_picker.html" with picker_id="smart-paste-target-week-picker" picker_value=weekly_plan.week_start|date:'Y-m-d' picker_label="Abrir calendário" picker_aria_label="Selecionar semana de destino no calendário" only %}
                 </div>
             </label>
             {% endif %}
@@ -136,6 +120,7 @@
         <span class="pill success">{{ projection_preview.totals.sessions_creatable }} aula(s) pronta(s) para criar</span>
         <span class="pill info">{{ projection_preview.totals.sessions_found }} aula(s) encontrada(s)</span>
         {% if projection_preview.sessions_canceled_selected_total %}<span class="pill warning">{{ projection_preview.sessions_canceled_selected_total }} aula(s) cancelada(s) ignorada(s)</span>{% endif %}
+        {% if projection_preview.totals.sessions_completed_skipped %}<span class="pill warning">{{ projection_preview.totals.sessions_completed_skipped }} aula(s) concluída(s) preservada(s)</span>{% endif %}
         <span class="pill warning">{{ projection_preview.totals.discarded_blocks }} bloco(s) descartado(s)</span>
         <span class="pill danger">{{ projection_preview.totals.sessions_with_existing_workout }} aula(s) com colisao</span>
         <span class="pill accent">{{ projection_preview.totals.sessions_skipped }} aula(s) puladas</span>
@@ -185,9 +170,9 @@
             <div class="smart-paste-projection-head">
                 <div>
                     <strong>{{ entry.session_title }}</strong>
-                    <p>{{ entry.weekday_label }} · {{ entry.session_date_label }} · {{ entry.class_type }}</p>
+                    <p>{{ entry.weekday_label }} · {{ entry.session_date_label }} · {{ projection_preview.workout_program_label|default:entry.class_type_label }}</p>
                 </div>
-                <span class="pill {% if entry.status == 'ready' %}success{% elif 'skip' in entry.status %}warning{% else %}info{% endif %}">{{ entry.status }}</span>
+                <span class="pill {% if entry.status == 'ready' %}success{% elif 'skip' in entry.status %}warning{% else %}info{% endif %}">{{ entry.status_label }}</span>
             </div>
             {% if entry.reason %}
             <p>{{ entry.reason }}</p>
@@ -265,7 +250,8 @@
     >
         {% csrf_token %}
         <input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
-        <input type="hidden" name="idempotency_key" value="{{ projection_form.idempotency_key.value|default:'' }}">
+        <input type="hidden" name="idempotency_key" value="{{ projection_preview.intent_id }}">
+        <input type="hidden" name="preview_token" value="{{ projection_preview.confirm_token }}">
         <input type="hidden" name="target_week_start" value="{{ projection_preview.target_week_start|date:'d/m/Y' }}">
         {% for class_type in projection_preview.class_types %}
         <input type="hidden" name="class_types" value="{{ class_type }}">

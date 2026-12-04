@@ -43,8 +43,9 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from playwright.sync_api import Browser, Page, expect
 
-from operations.models import ClassSession, ClassType, WorkoutTemplate
-from student_app.models import ReplicationBatch, SessionWorkout, SessionWorkoutStatus, WeeklyWodPlan, WeeklyWodPlanStatus
+from operations.models import ClassSession, ClassType, SessionStatus, WorkoutTemplate
+from operations.workout_program_catalog import ensure_default_workout_programs
+from student_app.models import ReplicationBatch, SessionWorkout, SessionWorkoutStatus, WeeklyWodPlan, WeeklyWodPlanStatus, WodInputDraft
 from student_identity.infrastructure.session import build_student_session_value
 from student_identity.models import StudentBoxMembership, StudentBoxMembershipStatus, StudentIdentity, StudentIdentityProvider, StudentIdentityStatus
 from students.models import Student
@@ -168,9 +169,82 @@ def test_calendar_selection_keeps_year_and_snaps_to_monday(page: Page, live_serv
 
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.browser_context_args(has_touch=True)
+@pytest.mark.parametrize('viewport', (VIEWPORTS['mobile'], VIEWPORTS['desktop']))
+@pytest.mark.parametrize(('interaction', 'supports_show_picker'), (
+    ('mouse', True), ('mouse', False), ('touch', True), ('touch', False), ('keyboard', True),
+))
+def test_filled_calendar_reopens_after_cancel_and_same_date(
+    page: Page, browser_name: str, live_server, e2e_owner_credentials, viewport, supports_show_picker, interaction,
+):
+    """Abrir/fechar com data preenchida não pode perder o próximo clique real."""
+    actor = get_user_model().objects.get(username=e2e_owner_credentials['username'])
+    _login(page, live_server.url, e2e_owner_credentials)
+    today = timezone.localdate()
+    monday = today + timedelta(days=(7 - today.weekday()) % 7)
+    ClassSession.objects.create(
+        title='Limite para testar abertura do calendário', coach=actor,
+        scheduled_at=timezone.make_aware(datetime.combine(monday + timedelta(weeks=8), datetime.min.time()).replace(hour=12)),
+        duration_minutes=60, capacity=16, class_type=ClassType.CROSS,
+    )
+    page.set_viewport_size(viewport)
+    page.goto(f'{live_server.url}/operacao/wod/paste/')
+    if not supports_show_picker:
+        page.evaluate("HTMLInputElement.prototype.showPicker = undefined")
+    field = page.locator('input[name="week_start"]')
+    original = field.input_value()
+    original_date = datetime.strptime(original, '%d/%m/%Y').date()
+    trigger = page.locator('.smart-paste-date-trigger').first
+
+    def open_calendar():
+        if interaction == 'keyboard':
+            field.focus()
+            field.press('Tab')
+            expect(page.locator('#smart-paste-week-start-picker')).to_be_focused()
+            page.keyboard.press('Space')
+            return
+        trigger.scroll_into_view_if_needed()
+        bounds = trigger.bounding_box()
+        assert bounds
+        x, y = bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2
+        if interaction == 'touch':
+            page.touchscreen.tap(x, y)
+        else:
+            page.mouse.click(x, y)
+
+    for _ in range(3):
+        open_calendar()
+        page.keyboard.press('Escape')
+        expect(field).to_have_value(original)
+    open_calendar()
+    page.keyboard.press('Enter')  # confirmar a data existente também precisa permitir reabrir
+    expect(field).to_have_value(original)
+    open_calendar()
+    if browser_name == 'webkit':
+        # Playwright WebKit não expõe a superfície nativa do input[type=date].
+        # Dispare o mesmo change que o picker do SO emite; a abertura/cancelamento
+        # continua sendo exercitada, e o picker real fica no roteiro de iPhone.
+        picker = page.locator('#smart-paste-week-start-picker')
+        picker.evaluate(
+            "(el, value) => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); }",
+            (original_date + timedelta(days=7)).isoformat(),
+        )
+    else:
+        page.keyboard.press('ArrowDown')
+        page.keyboard.press('Enter')
+    expect(field).to_have_value((original_date + timedelta(days=7)).strftime('%d/%m/%Y'))
+    if interaction == 'touch' and supports_show_picker and viewport == VIEWPORTS['mobile']:
+        screenshot_dir = Path('tmp') / 'visual_contract' / 'smart_paste'
+        screenshot_dir.mkdir(parents=True, exist_ok=True)
+        page.locator('.smart-paste-date-field').screenshot(path=screenshot_dir / 'calendar-filled-mobile.png')
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
 def test_planner_day_apply_modes_can_be_selected_with_keyboard(page: Page, live_server, e2e_owner_credentials):
     """Os modos de aplicação são rádios nativos acessíveis por Tab e setas."""
     actor = get_user_model().objects.get(username=e2e_owner_credentials['username'])
+    ensure_default_workout_programs()
     WorkoutTemplate.objects.create(name='Template de teclado E2E', created_by=actor, is_active=True)
 
     _login(page, live_server.url, e2e_owner_credentials)
@@ -178,10 +252,13 @@ def test_planner_day_apply_modes_can_be_selected_with_keyboard(page: Page, live_
     page.locator('[data-wod-day-apply-trigger]').first.click()
     dialog = page.locator('[data-wod-day-apply-dialog]')
     expect(dialog).to_be_visible()
-    assert dialog.get_attribute('data-apply-url') == '/operacao/wod/planner/dia/aplicar/'
+    assert dialog.get_attribute('data-apply-url') == '/operacao/wod/planner/dia/programa/confirmar/'
 
+    program = dialog.locator('[data-wod-day-apply-program]')
     replace_empty = dialog.locator('input[name="wod_day_apply_mode"][value="replace_empty"]')
     overwrite = dialog.locator('input[name="wod_day_apply_mode"][value="overwrite"]')
+    program.select_option(label='CrossFit')
+    program.focus()
     page.keyboard.press('Tab')
     expect(replace_empty).to_be_focused()
     page.keyboard.press('ArrowDown')
@@ -340,10 +417,11 @@ def test_smart_paste_visual_baseline_contract(
         assert page.locator('.smart-paste-card').first.evaluate('el => getComputedStyle(el).display') == 'flex'
         assert _horizontal_overflow(page) <= 1, "overflow horizontal na tela vazia do Smart Paste"
 
-        page.locator("textarea[name=source_text]").fill(
-            "Segunda:\nAquecimento\n3 rounds\n10 agachamnto\n8 push up\n5 pull up\n"
-        )
+        source_text = "Segunda:\nAquecimento\n3 rounds\n10 agachamnto\n8 push up\n5 pull up\n"
+        page.locator("textarea[name=source_text]").fill(source_text)
         page.locator('select[name="workout_program"]').select_option(label='CrossFit')
+        # Alterar o escopo do rascunho não pode descartar texto ainda local.
+        assert page.locator("textarea[name=source_text]").input_value() == source_text
         page.locator("form.smart-paste-form button[type=submit]").click()
         page.wait_for_load_state("networkidle")
         assert _horizontal_overflow(page) <= 1, "overflow horizontal apos organizar o texto"
@@ -403,6 +481,63 @@ def test_smart_paste_visual_baseline_contract(
 
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
+def test_weekly_draft_survives_initial_program_selection_and_reload(page: Page, live_server, e2e_owner_credentials):
+    """Texto digitado antes da modalidade é salvo no escopo escolhido e volta após reload."""
+    _login(page, live_server.url, e2e_owner_credentials)
+    page.goto(f'{live_server.url}/operacao/wod/paste/')
+
+    source = 'Segunda\nForça\n5x5 front squat 75%'
+    page.locator('textarea[name="source_text"]').fill(source)
+    page.locator('select[name="workout_program"]').select_option(label='CrossFit')
+    expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho salvo no servidor', timeout=10_000)
+
+    page.reload()
+    page.locator('select[name="workout_program"]').select_option(label='CrossFit')
+    expect(page.locator('textarea[name="source_text"]')).to_have_value(source)
+    expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho recuperado do servidor', timeout=10_000)
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+def test_weekly_draft_retries_after_committed_save_response_is_lost(page: Page, live_server, e2e_owner_credentials):
+    """Retry reutiliza request_id depois de commit com resposta perdida e sobrevive ao reload."""
+    _login(page, live_server.url, e2e_owner_credentials)
+    page.goto(f'{live_server.url}/operacao/wod/paste/')
+
+    source = 'Segunda\nForça\n5x5 front squat 75% — retry de rede'
+    field = page.locator('textarea[name="source_text"]')
+    field.fill(source)
+    response = {}
+
+    def commit_then_drop_save(route):
+        if route.request.method != 'POST' or route.request.post_data_json.get('action') != 'save':
+            route.continue_()
+            return
+        upstream = route.fetch()
+        response['status'] = upstream.status
+        response['request_id'] = route.request.post_data_json['request_id']
+        route.abort(error_code='failed')
+
+    page.route('**/operacao/wod/rascunho/', commit_then_drop_save)
+    page.locator('select[name="workout_program"]').select_option(label='CrossFit')
+    expect(page.locator('[data-wod-draft-status]')).to_contain_text('O texto permanece neste campo', timeout=10_000)
+    assert response.get('status') == 200, 'o servidor deve ter commitado o rascunho antes da resposta ser descartada'
+    assert WodInputDraft.objects.filter(create_request_id=response['request_id']).count() == 1
+
+    page.unroute('**/operacao/wod/rascunho/', commit_then_drop_save)
+    field.blur()  # dispara retry com o mesmo request_id após a incerteza de rede
+    expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho salvo no servidor', timeout=10_000)
+    assert WodInputDraft.objects.filter(create_request_id=response['request_id']).count() == 1
+    assert WodInputDraft.objects.filter(source_text=source).count() == 1
+
+    page.reload()
+    page.locator('select[name="workout_program"]').select_option(label='CrossFit')
+    expect(field).to_have_value(source, timeout=10_000)
+    expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho recuperado do servidor', timeout=10_000)
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
 def test_iphone_dialog_review_survives_htmx_swap(browser: Browser, live_server, e2e_owner_credentials):
     """A revisão feita no modal portado volta ao preview antes do swap HTMX."""
     context = browser.new_context(
@@ -443,7 +578,7 @@ def test_iphone_dialog_review_survives_htmx_swap(browser: Browser, live_server, 
     (('crossfit', 'CrossFit', ClassType.CROSS), ('hyrox', 'HYROX', ClassType.HYROX)),
 )
 def test_smart_paste_golden_path_end_to_end(
-    page: Page, live_server, e2e_owner_credentials, program_slug, program_label, class_type,
+    page: Page, browser_name: str, live_server, e2e_owner_credentials, program_slug, program_label, class_type,
 ):
     """
     Fluxo principal ponta a ponta: colar um treino limpo (sem pendência de
@@ -500,6 +635,34 @@ def test_smart_paste_golden_path_end_to_end(
 
     assert _horizontal_overflow(page) <= 1, "overflow horizontal apos confirmar e abrir a replicacao"
 
+    # O destino já preenchido precisa abrir também após a troca HTMX do painel,
+    # sem depender de showPicker() e sem perder a data enviada no formulário.
+    page.evaluate('HTMLInputElement.prototype.showPicker = undefined')
+    for offset in (7, 14):
+        page.get_by_role('button', name='Voltar sem distribuir').click()
+        page.locator('.smart-paste-target-week-override summary').click()
+        expected_date = selected_week_start + timedelta(days=offset)
+        if browser_name == 'webkit':
+            page.locator('#smart-paste-target-week-picker').evaluate(
+                "(el, value) => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); }",
+                expected_date.isoformat(),
+            )
+        else:
+            trigger = page.locator('#smart-paste-projection-panel .smart-paste-date-trigger')
+            trigger.scroll_into_view_if_needed()
+            bounds = trigger.bounding_box()
+            assert bounds
+            page.mouse.click(bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2)
+            page.keyboard.press('ArrowDown')
+            page.keyboard.press('Enter')
+        expect(page.locator('#id_target_week_start')).to_have_value(f'{expected_date:%d/%m/%Y}')
+        expect(page.locator('#smart-paste-target-week-display')).to_have_text(f'{expected_date:%d/%m/%Y}')
+        page.locator('#smart-paste-projection-panel form').first.locator('button[type="submit"]').click()
+        expect(page.locator('dialog.smart-paste-week-dialog[open]')).to_be_visible()
+        expect(page.locator('#smart-paste-week-dialog .smart-paste-week-dialog__head')).to_contain_text(
+            f'{expected_date:%d/%m/%Y}'
+        )
+
 
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
@@ -522,10 +685,17 @@ def test_smart_paste_requires_explicit_modality_in_browser(page: Page, live_serv
 
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ('program_label', 'class_type', 'peer_type'),
+    (('CrossFit', ClassType.CROSS, ClassType.HYROX), ('HYROX', ClassType.HYROX, ClassType.CROSS)),
+)
 def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gate(
     page: Page,
     live_server,
     e2e_owner_credentials,
+    program_label,
+    class_type,
+    peer_type,
 ):
     """A semana mostra os destinos antes de escrever os WODs e conserva a aprovação."""
     actor = get_user_model().objects.get(username=e2e_owner_credentials['username'])
@@ -533,12 +703,16 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
     # Diferencia a semana escolhida da sugestão padrão para detectar fallback silencioso.
     target_monday = today + timedelta(days=(7 - today.weekday()) % 7) + timedelta(days=7)
     session = ClassSession.objects.create(
-        title='Smart Paste E2E CrossFit',
-        class_type=ClassType.CROSS,
+        title=f'Smart Paste E2E {program_label}',
+        class_type=class_type,
         coach=actor,
         scheduled_at=timezone.make_aware(datetime.combine(target_monday, datetime.min.time()).replace(hour=12)),
         duration_minutes=60,
         capacity=16,
+    )
+    peer_session = ClassSession.objects.create(
+        title='Trilha vizinha preservada', class_type=peer_type, coach=actor,
+        scheduled_at=session.scheduled_at, duration_minutes=60, capacity=16,
     )
     # Estende o limite do picker até a semana seguinte, permitindo escolher
     # uma quarta-feira na semana-alvo e verificar o snap no fluxo completo.
@@ -569,7 +743,7 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
     expect(page.locator('[data-smart-date-monday-hint]')).to_contain_text('Ajustado para segunda')
     page.locator('input[name="label"]').fill('E2E Smart Paste Automático')
     page.locator('textarea[name="source_text"]').fill(CLEAN_SAMPLE_WOD)
-    page.locator('select[name="workout_program"]').select_option(label='CrossFit')
+    page.locator('select[name="workout_program"]').select_option(label=program_label)
     page.locator('form.smart-paste-form button[type="submit"]').click()
     page.wait_for_load_state("networkidle")
 
@@ -589,7 +763,7 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
 
     dialog.locator('[data-weekday-filter="0"]').click()
     monday_destination = dialog.locator('.smart-paste-projection-card[data-weekday-index="0"]').filter(
-        has_text='Smart Paste E2E CrossFit'
+        has_text=f'Smart Paste E2E {program_label}'
     )
     expect(monday_destination).to_be_visible()
     monday_destination.locator('details > summary').first.click()
@@ -605,7 +779,7 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
     assert dialog_box['x'] + dialog_box['width'] <= 376
     assert dialog_box['y'] + dialog_box['height'] <= 668
     expect(dialog.get_by_role('button', name='Voltar para revisar')).to_be_visible()
-    expect(dialog.locator('.smart-paste-projection-card').first).to_contain_text('Smart Paste E2E CrossFit')
+    expect(dialog.locator('.smart-paste-projection-card').first).to_contain_text(f'Smart Paste E2E {program_label}')
 
     dialog.get_by_role('button', name='Voltar para revisar').click()
     expect(page.locator('dialog.smart-paste-week-dialog[open]')).to_have_count(0)
@@ -668,6 +842,7 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
     assert batch.target_week_start == target_monday
     assert str(batch.idempotency_key) == retry_key
     assert SessionWorkout.objects.filter(session=session).count() == 1
+    assert not SessionWorkout.objects.filter(session=peer_session).exists(), 'a modalidade vizinha deve permanecer intacta'
     page.goto(f'{live_server.url}/operacao/wod/planner/?week={target_monday.isoformat()}')
     page.wait_for_load_state('networkidle')
 
@@ -746,15 +921,15 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
     confirmation = approve_form.locator('input[name="confirm_sensitive_changes"]')
     if confirmation.count():
         confirmation.check()
-    with page.expect_response(
-        lambda response: '/approve/' in response.url and response.request.method == 'POST',
-        timeout=15_000,
-    ) as approval_response:
-        approve_form.get_by_role('button', name='Aprovar e publicar').click()
+    with page.expect_navigation(wait_until='networkidle', timeout=15_000):
+        with page.expect_response(
+            lambda response: '/approve/' in response.url and response.request.method == 'POST',
+            timeout=15_000,
+        ) as approval_response:
+            approve_form.get_by_role('button', name='Aprovar e publicar').click()
     assert approval_response.value.status in (200, 302), (
         f'aprovação retornou HTTP {approval_response.value.status}'
     )
-    page.wait_for_load_state('networkidle')
     workout.refresh_from_db()
     assert workout.status == SessionWorkoutStatus.PUBLISHED
 
@@ -784,6 +959,10 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
     }])
     page.goto(f'{live_server.url}/aluno/wod/?session_id={session.id}')
     expect(page.get_by_text('E2E Smart Paste Automático', exact=False).first).to_be_visible()
+    for original_movement in ('10 lunges', '8 front squat', '20 sit up'):
+        expect(page.locator('#student-wod-day')).to_contain_text(original_movement)
+    assert _horizontal_overflow(page) <= 1
+    page.screenshot(path=screenshot_dir / f'student-wod-{class_type}-mobile-dark.png', full_page=True)
 
     next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
     next_month_session = ClassSession.objects.create(
@@ -824,7 +1003,7 @@ def test_smart_paste_previews_distribution_before_planner_and_keeps_approval_gat
         status=SessionWorkoutStatus.PUBLISHED,
     )
     page.goto(f'{live_server.url}/aluno/grade/?month={next_month:%Y-%m}')
-    multi_day = page.locator('.student-month-day[data-day-picker]')
+    multi_day = page.locator(f'.student-month-day[data-day-picker="{next_month + timedelta(days=7):%Y-%m-%d}"]')
     expect(multi_day).to_be_visible()
     multi_day.click()
     picker = page.locator('#studentMonthPicker')
@@ -845,16 +1024,21 @@ def test_custom_movement_requires_explicit_ack_in_mobile_distribution_dialog(
     e2e_owner_credentials,
 ):
     actor = get_user_model().objects.get(username=e2e_owner_credentials['username'])
+    _login(page, live_server.url, e2e_owner_credentials)
     today = timezone.localdate()
     target_monday = today + timedelta(days=(7 - today.weekday()) % 7)
     session = ClassSession.objects.create(
         title='Smart Paste Custom E2E',
         class_type=ClassType.CROSS,
         coach=actor,
+        status=SessionStatus.SCHEDULED,
         scheduled_at=timezone.make_aware(datetime.combine(target_monday, datetime.min.time()).replace(hour=11)),
         duration_minutes=60,
         capacity=16,
     )
+    assert session.status == SessionStatus.SCHEDULED
+    session.refresh_from_db()
+    assert session.status == SessionStatus.SCHEDULED
     plan = WeeklyWodPlan.objects.create(
         week_start=target_monday,
         label='Semana com movimento personalizado',
@@ -880,10 +1064,11 @@ def test_custom_movement_requires_explicit_ack_in_mobile_distribution_dialog(
         status=WeeklyWodPlanStatus.CONFIRMED,
     )
 
-    _login(page, live_server.url, e2e_owner_credentials)
     page.set_viewport_size({'width': 375, 'height': 667})
     page.goto(f'{live_server.url}/operacao/wod/paste/')
     page.wait_for_load_state('networkidle')
+    session.refresh_from_db()
+    assert session.status == SessionStatus.SCHEDULED
     expect(page.locator('#smart-paste-projection-panel')).to_be_visible()
     page.locator('#smart-paste-projection-panel form').first.locator('button[type="submit"]').click()
 
@@ -1018,6 +1203,19 @@ def test_weekly_normalization_review_is_explicit_and_mobile_safe(
     expect(confirm).to_be_disabled()
     week_field.fill(original_week)
     expect(confirm).to_be_enabled()
+    day_month, year = original_week.rsplit('/', 1)
+    week_field.fill(f'{day_month}/{int(year) + 1}')
+    expect(page.locator('[data-smart-paste-stale-source-notice]')).to_be_visible()
+    expect(confirm).to_be_disabled()
+    week_field.fill(original_week)
+    expect(confirm).to_be_enabled()
+    program_field = page.locator('.smart-paste-form [name="workout_program"]')
+    original_program = program_field.input_value()
+    program_field.select_option(label='HYROX')
+    expect(page.locator('[data-smart-paste-stale-source-notice]')).to_be_visible()
+    expect(confirm).to_be_disabled()
+    program_field.select_option(original_program)
+    expect(confirm).to_be_enabled()
     label_field = page.locator('.smart-paste-form [name="label"]')
     original_label = label_field.input_value()
     label_field.fill('Semana diferente')
@@ -1026,11 +1224,54 @@ def test_weekly_normalization_review_is_explicit_and_mobile_safe(
     label_field.fill(original_label)
     expect(confirm).to_be_enabled()
     review.locator('input[type="checkbox"]').check()
-    confirm.click()
-    page.wait_for_load_state('networkidle')
+    with page.expect_navigation(wait_until='load'):
+        confirm.click()
     plan = WeeklyWodPlan.objects.get(created_by=actor)
     assert plan.status == WeeklyWodPlanStatus.CONFIRMED
     assert plan.parsed_payload['weekly_normalization']['status'] == 'coach_accepted'
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+def test_clipboard_paste_preserves_text_and_handles_denied_access(page: Page, live_server, e2e_owner_credentials):
+    """Colar pelo botão preserva linhas e seleção; permissão negada mantém o treino."""
+    _login(page, live_server.url, e2e_owner_credentials)
+    page.set_viewport_size(VIEWPORTS['mobile'])
+    page.goto(f'{live_server.url}/operacao/wod/paste/')
+    # Simulate only the OS clipboard boundary; the button and textarea stay real.
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: {readText: async () => 'Segunda\\nForça\\n5x5 front squat 75%'}
+    })""")
+    button = page.get_by_role('button', name='Colar texto', exact=True)
+    field = page.locator('textarea[name="source_text"]')
+    button.click()
+    expect(field).to_have_value('Segunda\nForça\n5x5 front squat 75%')
+    expect(page.locator('[data-smart-paste-clipboard-status]')).to_contain_text('Texto colado')
+    field.evaluate('(el) => el.setSelectionRange(0, 7)')
+    page.evaluate("() => { navigator.clipboard.readText = async () => 'Terça'; }")
+    button.click()
+    expect(field).to_have_value('Terça\nForça\n5x5 front squat 75%')
+    page.evaluate("() => { navigator.clipboard.readText = async () => {throw new Error('denied')}; }")
+    button.click()
+    expect(field).to_have_value('Terça\nForça\n5x5 front squat 75%')
+    expect(field).to_be_focused()
+    expect(page.locator('[data-smart-paste-clipboard-status]')).to_contain_text('Cole diretamente')
+    page.evaluate("() => { navigator.clipboard.readText = async () => ''; }")
+    button.click()
+    expect(page.locator('[data-smart-paste-clipboard-status]')).to_contain_text('está vazia')
+    assert _horizontal_overflow(page) <= 1
+    screenshot_dir = Path('tmp') / 'visual_contract' / 'smart_paste'
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=screenshot_dir / 'clipboard-mobile.png', full_page=True)
+    geometry = page.locator('.smart-paste-form-card').evaluate("""card => {
+        const field = card.querySelector('textarea');
+        const r = card.getBoundingClientRect();
+        const f = field.getBoundingClientRect();
+        return {leftInset:f.left-r.left, rightInset:r.right-f.right,
+            scrollLeft:card.scrollLeft, scrollWidth:card.scrollWidth, clientWidth:card.clientWidth,
+            fieldWidth:f.width, cardWidth:r.width};
+    }""")
+    assert geometry['leftInset'] >= 12 and geometry['rightInset'] >= 12, geometry
 
 
 @pytest.mark.e2e
@@ -1072,4 +1313,5 @@ def test_smart_paste_rejects_source_text_over_line_limit(page: Page, live_server
     page.locator("form.smart-paste-form button[type=submit]").click()
     page.wait_for_load_state("networkidle")
 
-    expect(page.get_by_text("o limite e 500", exact=False)).to_be_visible(timeout=5_000)
+    expect(page.locator('.smart-paste-source-field .form-error')).to_contain_text('o limite e 500')
+    expect(page.locator('textarea[name="source_text"]')).to_have_value(oversized_text)

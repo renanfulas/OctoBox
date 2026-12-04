@@ -44,6 +44,33 @@ class GuidedPrescriptionContractTest(SimpleTestCase):
         self.assertEqual(rows[0]['weight_kg'], 20)
         self.assertIsNone(rows[0]['top_factor'])
 
+    def test_percent_range_of_rm_expands_single_amrap_and_multiple_sets(self):
+        guided = _guided()
+        guided['stages'][0]['max_sets'] = 1
+        guided['stages'][0]['load_rule'] = {
+            'kind': 'percent_range_of_rm', 'min_percent': 65, 'max_percent': 75,
+        }
+        self.assertEqual(validate_guided_prescription(guided), [])
+        rows = expand_guided_prescription(guided, one_rep_max_kg=100)
+        self.assertEqual(rows[0]['weight_kg'], 70)
+        self.assertEqual(rows[0]['load_source'], 'percent_range_of_rm')
+        self.assertIsNone(expand_guided_prescription(guided)[0]['weight_kg'])
+
+        guided['stages'][0]['max_sets'] = 3
+        rows = expand_guided_prescription(guided, one_rep_max_kg=100)
+        self.assertEqual([row['weight_kg'] for row in rows[:3]], [65, 70, 75])
+
+    def test_invalid_rm_range_is_rejected_and_render_falls_back(self):
+        guided = _guided()
+        guided['stages'][0]['load_rule'] = {
+            'kind': 'percent_range_of_rm', 'min_percent': 75, 'max_percent': 65,
+        }
+        self.assertTrue(validate_guided_prescription(guided))
+        movement = {'movement_slug': 'hack', 'reps_spec': '2x10', 'guided_prescription': guided}
+        with self.assertLogs('public_workouts.guided_workout', level='ERROR'):
+            rows = build_guided_series(movement)
+        self.assertEqual(len(rows), 2)
+
     def test_legacy_ramp_exposes_same_factors_without_an_anchor(self):
         rows = build_guided_series({'reps_spec': '2× Prep → 1× Feeder → 2× Top (6-8)'})
         self.assertEqual([row['top_factor'] for row in rows], [.4, .55, .7, 1.0, 1.0])
@@ -101,10 +128,20 @@ class GuidedPrescriptionContractTest(SimpleTestCase):
                          [(2, 2), (1, 1), (2, 3)])
         self.assertIsNone(proposal['stages'][0]['reps_min'])
 
-    def test_stage_first_duration_and_extra_instructions_stay_freeform(self):
-        for spec in ('Top Set 2-3x 30-45 s', 'Top Set 3x 8-12 → 1x dropset',
-                     'Feeder 1x 8-10 Opcional'):
+    def test_stage_first_extra_instructions_stay_freeform(self):
+        for spec in ('Top Set 3x 8-12 → 1x dropset', 'Feeder 1x 8-10 Opcional'):
             self.assertIsNone(propose_guided_prescription({'reps_spec': spec}))
+
+    def test_duration_text_proposes_a_timed_stage(self):
+        # Isometria (prancha): o texto vira etapa por tempo, sem repetições nem carga da Top.
+        proposal = propose_guided_prescription({'reps_spec': 'Top Set 2-3x 30-45 s'})
+        self.assertEqual(validate_guided_prescription(proposal), [])
+        stage = proposal['stages'][0]
+        self.assertEqual(
+            (stage['role'], stage['min_sets'], stage['max_sets'], stage['reps_min'],
+             stage['hold_seconds_min'], stage['hold_seconds_max'], stage['load_rule']),
+            ('top_set', 2, 3, None, 30, 45, {'kind': 'manual'}),
+        )
 
     def test_non_scalar_payload_does_not_crash_validator(self):
         guided = _guided()

@@ -28,75 +28,8 @@ POR QUE ELE EXISTE:
 
     var pickerId = field.dataset.pickerTarget || '';
     var picker = pickerId ? document.getElementById(pickerId) : null;
-    var button = field.parentNode ? field.parentNode.querySelector('[data-smart-date-button]') : null;
     var displayId = field.dataset.displayTarget || '';
     var display = displayId ? document.getElementById(displayId) : null;
-
-    function openTransientPicker() {
-      if (!picker) return;
-
-      // showPicker() precisa ser chamado no elemento REAL (não em clone):
-      // clonar quebra o trusted-gesture context no Chrome/Edge.
-      // Estratégia: posicionar o picker real perto do botão (para o calendário
-      // abrir ali), remover hidden temporariamente, chamar showPicker(),
-      // e restaurar o estado depois.
-
-      var anchor = button || field;
-      var rect = anchor ? anchor.getBoundingClientRect() : null;
-
-      var hadHidden = picker.hasAttribute('hidden');
-      var savedCssText = picker.style.cssText || '';
-
-      // Âncora o picker perto do botão — o calendário nativo abre próximo ao input.
-      // Importante: limpar clip/clip-path da classe .smart-paste-native-picker,
-      // senão showPicker() falha (elemento percebido como "não renderizado").
-      picker.style.cssText = [
-        'position:fixed',
-        rect ? 'left:' + Math.round(rect.left) + 'px' : 'left:0',
-        rect ? 'top:' + Math.round(rect.bottom + 4) + 'px' : 'top:0',
-        'width:1px',
-        'height:1px',
-        'opacity:0',
-        'pointer-events:none',
-        'z-index:9999',
-        'clip:auto',
-        'clip-path:none',
-        'overflow:visible',
-        'white-space:normal',
-        'margin:0',
-        'padding:0',
-        'border:0'
-      ].join(';');
-
-      if (hadHidden) picker.removeAttribute('hidden');
-      picker.removeAttribute('aria-hidden');
-
-      // Força reflow síncrono — sem isso o primeiro clique abre no topo.
-      void picker.offsetHeight;
-
-      function restore() {
-        picker.style.cssText = savedCssText;
-        if (hadHidden) picker.setAttribute('hidden', '');
-        picker.setAttribute('aria-hidden', 'true');
-      }
-
-      picker.addEventListener('change', restore, { once: true });
-      picker.addEventListener('blur', function () {
-        window.setTimeout(restore, 50);
-      }, { once: true });
-
-      if (typeof picker.showPicker === 'function') {
-        try {
-          picker.showPicker();
-        } catch (e) {
-          picker.click();
-          picker.focus();
-        }
-      } else {
-        picker.click();
-        picker.focus();
-      }
-    }
 
     function formatDisplayValue(parts) {
       return includesYear
@@ -151,18 +84,18 @@ POR QUE ELE EXISTE:
 
     if (picker) {
       picker.addEventListener('change', syncFromPicker);
+      picker.addEventListener('keydown', function (event) {
+        if ((event.key !== 'Enter' && event.key !== ' ') || typeof picker.showPicker !== 'function') return;
+        try {
+          picker.showPicker();
+          event.preventDefault();
+        } catch (error) {
+          // Mantém a interação nativa quando o navegador não permite showPicker.
+        }
+      });
       if (!isHiddenField) {
         field.addEventListener('blur', syncPickerFromText);
       }
-    }
-
-    // Se o campo está num monday-wrap, o smart_paste_week_monday.js gerencia
-    // o botão — não bindamos aqui para evitar duplo disparo.
-    var isMondayWrap = button && button.closest('[data-smart-date-monday-wrap]');
-    if (button && picker && !isMondayWrap) {
-      button.addEventListener('click', function () {
-        openTransientPicker();
-      });
     }
 
     if (picker && picker.value) {
@@ -420,12 +353,14 @@ POR QUE ELE EXISTE:
     var sourceField = root.querySelector('.smart-paste-form textarea[name="source_text"]');
     var weekField = root.querySelector('.smart-paste-form [name="week_start"]');
     var labelField = root.querySelector('.smart-paste-form [name="label"]');
+    var programField = root.querySelector('.smart-paste-form [name="workout_program"]');
     if (!sourceField) return;
     root.querySelectorAll('form.smart-paste-confirm-form').forEach(function (form) {
       if (form.dataset.sourceGuardBound === 'true') return;
       var confirmedSource = form.querySelector('input[name="source_text"]');
       var confirmedWeek = form.querySelector('input[name="week_start"]');
       var confirmedLabel = form.querySelector('input[name="label"]');
+      var confirmedProgram = form.querySelector('input[name="workout_program"]');
       var notice = form.querySelector('[data-smart-paste-stale-source-notice]');
       if (!confirmedSource || !notice) return;
       var buttons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"]'));
@@ -434,8 +369,8 @@ POR QUE ELE EXISTE:
       });
 
       function normalizeWeek(value) {
-        var match = String(value || '').trim().match(/^(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?$/);
-        return match ? pad(match[1]) + '/' + pad(match[2]) : String(value || '').trim();
+        var match = String(value || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        return match ? pad(match[1]) + '/' + pad(match[2]) + '/' + match[3] : String(value || '').trim();
       }
 
       function syncState() {
@@ -445,6 +380,9 @@ POR QUE ELE EXISTE:
         }
         if (labelField && confirmedLabel) {
           stale = stale || labelField.value !== confirmedLabel.value;
+        }
+        if (programField && confirmedProgram) {
+          stale = stale || programField.value !== confirmedProgram.value;
         }
         notice.hidden = !stale;
         buttons.forEach(function (button) {
@@ -457,7 +395,9 @@ POR QUE ELE EXISTE:
 
       sourceField.addEventListener('input', syncState);
       if (weekField) weekField.addEventListener('input', syncState);
+      if (weekField) weekField.addEventListener('change', syncState);
       if (labelField) labelField.addEventListener('input', syncState);
+      if (programField) programField.addEventListener('change', syncState);
       form.addEventListener('submit', function (event) {
         if (!syncState()) return;
         event.preventDefault();
@@ -466,6 +406,72 @@ POR QUE ELE EXISTE:
       });
       form.dataset.sourceGuardBound = 'true';
       syncState();
+    });
+  }
+
+  function bindComposer() {
+    var form = root.querySelector('form.smart-paste-form');
+    if (!form) return;
+    var field = form.querySelector('[name="source_text"]');
+    var pasteButton = form.querySelector('[data-smart-paste-clipboard]');
+    var pasteStatus = form.querySelector('[data-smart-paste-clipboard-status]');
+    var submitButton = form.querySelector('button[type="submit"]');
+    var progress = form.querySelector('[data-smart-paste-processing]');
+
+    function pasteMessage(message) {
+      pasteStatus.textContent = message;
+      pasteStatus.hidden = false;
+    }
+
+    pasteButton.addEventListener('click', async function () {
+      var manualHint = 'Cole diretamente no campo: toque e segure e escolha Colar, ou use o atalho de colar do teclado.';
+      if (!navigator.clipboard || !navigator.clipboard.readText) {
+        field.focus();
+        pasteMessage(manualHint);
+        return;
+      }
+      var previousValue = field.value;
+      var start = field.selectionStart;
+      var end = field.selectionEnd;
+      pasteButton.disabled = true;
+      try {
+        var text = await navigator.clipboard.readText();
+        if (!text.trim()) {
+          pasteMessage('A área de transferência está vazia. Copie o treino e tente novamente.');
+          return;
+        }
+        if (field.value !== previousValue) {
+          pasteMessage(manualHint);
+          return;
+        }
+        field.focus();
+        field.setRangeText(text, start, end, 'end');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        pasteMessage('Texto colado. Confira a modalidade e toque em Organizar meu treino.');
+      } catch (_) {
+        field.focus();
+        pasteMessage(manualHint);
+      } finally {
+        pasteButton.disabled = false;
+      }
+    });
+
+    form.addEventListener('submit', function (event) {
+      if (event.defaultPrevented) return;
+      if (form.getAttribute('aria-busy') === 'true') {
+        event.preventDefault();
+        return;
+      }
+      form.setAttribute('aria-busy', 'true');
+      submitButton.disabled = true;
+      submitButton.textContent = 'Organizando…';
+      progress.hidden = false;
+    });
+    window.addEventListener('pageshow', function () {
+      form.removeAttribute('aria-busy');
+      submitButton.disabled = false;
+      submitButton.textContent = 'Organizar meu treino';
+      progress.hidden = true;
     });
   }
 
@@ -490,6 +496,7 @@ POR QUE ELE EXISTE:
     button.setAttribute('aria-pressed', 'true');
   });
 
+  bindComposer();
   initializeScope(root);
 
   document.body.addEventListener('htmx:beforeSwap', function (event) {

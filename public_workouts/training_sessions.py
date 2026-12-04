@@ -7,6 +7,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from .guided_workout import build_guided_series
+from .periodization import current_phase_profile
 from .models import (
     PublicWorkoutAccount, PublicWorkoutLoadLog, PublicWorkoutProgram, PublicWorkoutPushSubscription,
     PublicWorkoutTrainingSession, PublicWorkoutTrainingSet,
@@ -21,15 +22,20 @@ class TrainingSessionConflict(Exception):
     """A sessão mudou de estado ou a série já foi registrada diferente."""
 
 
-def day_plan(program: PublicWorkoutProgram, day_id: str) -> list[dict]:
+def day_plan(program: PublicWorkoutProgram, day_id: str, *, on=None) -> list[dict]:
     """Índices coincidem com a lista de movimentos guiáveis renderizada."""
     day = next((item for item in program.payload.get('days', ()) if item.get('day_id') == day_id), None)
     if day is None:
         raise TrainingSessionInvalid('dia não pertence ao programa publicado')
     movements = []
+    # Mesma fase que a ficha renderiza: o número de séries do servidor precisa
+    # bater com o que o aluno vê nesta semana.
+    # `on` = dia em que a sessão começou: uma sessão que atravessa a virada da
+    # semana continua com as séries da semana em que foi aberta.
+    phase = current_phase_profile(program.payload, today=on)
     for block in day.get('blocks', ()):
         for movement in block.get('movements', ()):
-            series = build_guided_series(movement)
+            series = build_guided_series(movement, phase_profile=phase, payload=program.payload, on=on)
             if series:
                 movements.append({
                     'slug': movement['movement_slug'],
@@ -81,7 +87,7 @@ def start_session(*, account_id, plan_slug, day_id, start_key=None, expected_pro
 
 @transaction.atomic
 def record_set(*, account_id, plan_slug, session_id, movement_index, set_number,
-               movement_slug, role, weight, reps, rir):
+               movement_slug, role, weight, reps, rir, duration_seconds=None):
     session = PublicWorkoutTrainingSession.objects.select_for_update().filter(
         pk=session_id, account_id=account_id, plan_slug=plan_slug,
     ).first()
@@ -91,7 +97,7 @@ def record_set(*, account_id, plan_slug, session_id, movement_index, set_number,
         raise TrainingSessionConflict('sessão já encerrada')
     if session.program is None:
         raise TrainingSessionConflict('sessão antiga sem versão de programa; inicie outra sessão')
-    movements = day_plan(session.program, session.day_id)
+    movements = day_plan(session.program, session.day_id, on=timezone.localtime(session.started_at).date())
     if not 0 <= movement_index < len(movements):
         raise TrainingSessionInvalid('movimento não pertence a este dia')
     movement = movements[movement_index]
@@ -101,24 +107,32 @@ def record_set(*, account_id, plan_slug, session_id, movement_index, set_number,
     prescription = movement['series'][0] if movement['freeform'] else movement['series'][set_number - 1]
     if role != prescription['role']:
         raise TrainingSessionInvalid('papel da série diverge da prescrição')
+    timed = prescription.get('hold_seconds') is not None
+    if timed:
+        # Isometria: o fato da série é o tempo sustentado, não carga nem repetições.
+        if duration_seconds is None:
+            raise TrainingSessionInvalid('informe o tempo da série')
+    elif duration_seconds is not None:
+        raise TrainingSessionInvalid('esta série não é por tempo')
     if prescription['reps'] is not None and reps is None:
         raise TrainingSessionInvalid('informe as repetições realizadas nesta série')
-    if weight is None and reps is None and (movement['allow_load_registration'] or prescription['reps'] is not None):
+    if not timed and weight is None and reps is None and (movement['allow_load_registration'] or prescription['reps'] is not None):
         raise TrainingSessionInvalid('informe a carga ou as repetições realizadas')
     existing = PublicWorkoutTrainingSet.objects.filter(
         session=session, movement_index=movement_index, set_number=set_number,
     ).first()
     if existing is not None:
-        if (existing.status, existing.movement_slug, existing.set_role, existing.weight_kg, existing.reps, existing.rir) != (
-            'performed',
-            movement_slug, role, weight, reps, rir,
-        ):
+        if (
+            existing.status, existing.movement_slug, existing.set_role, existing.weight_kg,
+            existing.reps, existing.rir, existing.duration_seconds,
+        ) != ('performed', movement_slug, role, weight, reps, rir, duration_seconds):
             raise TrainingSessionConflict('série já registrada com outros valores')
         return existing, False
 
     # Cada Top efetivamente registrada pode ser a última quando a faixa é opcional.
+    # Série por tempo não vira registro de carga (não há kg para a curva nem para a fase).
     load_log = None
-    if movement['allow_load_registration'] and role == 'top_set':
+    if movement['allow_load_registration'] and role == 'top_set' and not timed:
         from .services import record_load
 
         load_result = record_load(
@@ -132,7 +146,7 @@ def record_set(*, account_id, plan_slug, session_id, movement_index, set_number,
     record = PublicWorkoutTrainingSet.objects.create(
         session=session, movement_index=movement_index, set_number=set_number,
         movement_slug=movement_slug, set_role=role, weight_kg=weight,
-        reps=reps, rir=rir, load_log=load_log,
+        reps=reps, rir=rir, duration_seconds=duration_seconds, load_log=load_log,
         stage_id=prescription.get('stage_id', ''),
         stage_ordinal=prescription.get('stage_ordinal'),
     )
@@ -152,7 +166,7 @@ def finish_session(*, account_id, plan_slug, session_id, partial=False):
         return session, False
     if session.program is None:
         raise TrainingSessionConflict('sessão antiga sem versão de programa; inicie outra sessão')
-    movements = day_plan(session.program, session.day_id)
+    movements = day_plan(session.program, session.day_id, on=timezone.localtime(session.started_at).date())
     performed = session.sets.filter(status='performed')
     summary = performed.aggregate(sets=Count('id'), movements=Count('movement_index', distinct=True))
     recorded = set(performed.values_list('movement_index', 'set_number'))

@@ -16,7 +16,7 @@ Modo foco do treino guiado (docs/plans/curva-treino-guiado-modo-foco-plan.md).
           <svg class="guided-ring__svg" viewBox="0 0 240 240" aria-hidden="true" focusable="false"><circle class="guided-ring__track" cx="120" cy="120" r="108"/><circle class="guided-ring__progress" data-ring-progress cx="120" cy="120" r="108"/></svg>
           <span class="guided-ring__center"><span class="guided-ring__value" data-ring-value aria-hidden="true">3</span></span>
         </span>
-        <span class="guided-countdown__first"><span class="guided-focus__muted">Primeiro:</span> <span data-guided-first-name></span></span>
+        <span class="guided-countdown__first"><span class="guided-focus__muted" data-guided-first-prefix>Primeiro:</span> <span data-guided-first-name></span></span>
         <span class="guided-countdown__hint" id="guided-countdown-hint" data-guided-countdown-hint>Toque para começar agora</span>
       </button>
     </section>
@@ -53,30 +53,57 @@ Modo foco do treino guiado (docs/plans/curva-treino-guiado-modo-foco-plan.md).
             <p>Use a carga que pretende tentar na série principal. O guia calcula a preparação e a aproximação; cada carga realizada continua editável.</p>
             <label class="guided-field__label" for="guided-top-input">Carga alvo da Top</label>
             <div class="guided-top__row">
-              <span class="guided-top__value"><input id="guided-top-input" class="guided-top__input" data-workout-guided-top-input inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="—"><span class="guided-stepper__unit">kg</span></span>
+              <span class="guided-top__value"><input id="guided-top-input" class="guided-top__input" data-workout-guided-top-input inputmode="decimal" maxlength="6" autocomplete="off" enterkeyhint="done" placeholder="—"><span class="guided-stepper__unit">kg</span></span>
               <button type="button" class="guided-cta guided-cta--quiet guided-top__apply" data-workout-guided-top-apply>Aplicar</button>
             </div>
           </div>
         </details>
         <div class="guided-field" data-guided-weight-field>
           <label class="guided-field__label" for="guided-weight">Carga</label>
+          <div class="guided-plan" data-guided-plan hidden>
+            <p class="guided-plan__flow">
+              <span class="guided-plan__end"><span class="guided-plan__label" data-guided-plan-from-label></span><strong data-guided-plan-from></strong></span>
+              <svg class="guided-plan__arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="guided-plan__sr"> para </span>
+              <span class="guided-plan__end guided-plan__end--to"><span class="guided-plan__label" data-guided-plan-to-label></span><strong data-guided-plan-to></strong></span>
+              <span class="guided-plan__delta" data-guided-plan-delta></span>
+            </p>
+            <p class="guided-plan__why" data-guided-plan-why></p>
+          </div>
           <div class="guided-stepper">
             <button type="button" class="guided-stepper__button" data-guided-step="weight" data-delta="-1" aria-label="Diminuir carga">−</button>
-            <span class="guided-stepper__value"><input id="guided-weight" class="guided-stepper__input" data-workout-guided-weight inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="—" aria-describedby="guided-weight-source"><span class="guided-stepper__unit">kg</span></span>
+            <span class="guided-stepper__value"><input id="guided-weight" class="guided-stepper__input" data-workout-guided-weight inputmode="decimal" maxlength="6" autocomplete="off" enterkeyhint="done" placeholder="—" aria-describedby="guided-weight-source"><span class="guided-stepper__unit">kg</span></span>
             <button type="button" class="guided-stepper__button" data-guided-step="weight" data-delta="1" aria-label="Aumentar carga">+</button>
           </div>
           <p class="guided-field__note" id="guided-weight-source"><span data-guided-weight-source></span> <button type="button" class="guided-link guided-link--inline" data-guided-weight-reset hidden></button></p>
         </div>
         <p class="guided-field__note" data-guided-no-load hidden>Exercício sem registro de carga</p>
-        <div class="guided-field">
+        <div class="guided-field" data-guided-time-field hidden>
+          <div class="guided-field__label"><label for="guided-time">Tempo</label><span class="guided-field__hint" data-guided-time-target></span></div>
+          <div class="guided-stepper">
+            <button type="button" class="guided-stepper__button" data-guided-step="time" data-delta="-1" aria-label="Menos 5 segundos">−</button>
+            <span class="guided-stepper__value"><input id="guided-time" class="guided-stepper__input guided-stepper__input--reps" data-guided-time inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="—" aria-describedby="guided-time-hint"><span class="guided-stepper__unit">s</span></span>
+            <button type="button" class="guided-stepper__button" data-guided-step="time" data-delta="1" aria-label="Mais 5 segundos">+</button>
+          </div>
+          <p class="guided-field__note" id="guided-time-hint">O cronômetro começa depois do 3, 2, 1.</p>
+        </div>
+        <div class="guided-field" data-guided-reps-field>
           <div class="guided-field__label"><label for="guided-reps">Repetições</label><span class="guided-field__hint" data-guided-reps-target></span></div>
           <div class="guided-stepper">
             <button type="button" class="guided-stepper__button" data-guided-step="reps" data-delta="-1" aria-label="Uma repetição a menos">−</button>
-            <span class="guided-stepper__value"><input id="guided-reps" class="guided-stepper__input guided-stepper__input--reps" data-workout-guided-reps inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="—" aria-describedby="guided-reps-hint"><span class="guided-stepper__unit">reps</span></span>
+            <span class="guided-stepper__value"><input id="guided-reps" class="guided-stepper__input guided-stepper__input--reps" data-workout-guided-reps inputmode="numeric" maxlength="3" autocomplete="off" enterkeyhint="done" placeholder="—" aria-describedby="guided-reps-hint"><span class="guided-stepper__unit">reps</span></span>
             <button type="button" class="guided-stepper__button" data-guided-step="reps" data-delta="1" aria-label="Uma repetição a mais">+</button>
           </div>
           <p class="guided-field__note" id="guided-reps-hint" data-guided-reps-hint></p>
-        </div>
+        </div>{% if coach_voice_enabled %}
+        <div class="guided-repcount" data-guided-count hidden>
+          <button type="button" class="guided-cta guided-cta--quiet guided-repcount__start" data-guided-count-start>Contar comigo</button>
+          <div class="guided-repcount__live" data-guided-count-live hidden>
+            <p class="guided-repcount__value" aria-live="off"><span data-guided-count-value>0</span><small data-guided-count-unit>reps</small></p>
+            <p class="guided-repcount__hint">Terminou? Toque em qualquer lugar da tela.</p>
+            <button type="button" class="guided-cta guided-repcount__stop" data-guided-count-stop>Parei</button>
+          </div>
+          <p class="guided-field__note" data-guided-count-note>A voz dita o ritmo e conta com você. Quando terminar, toque em qualquer lugar da tela.</p>
+        </div>{% endif %}
         <details class="guided-effort" data-guided-effort>
           <summary><span>Esforço · opcional</span><span class="guided-effort__value" data-guided-effort-value></span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
           <div class="guided-effort__body">
@@ -97,6 +124,7 @@ Modo foco do treino guiado (docs/plans/curva-treino-guiado-modo-foco-plan.md).
         <button type="button" class="guided-cta" data-workout-guided-set>Registrar série</button>
         <div class="guided-screen__links">
           <button type="button" class="guided-link" data-workout-guided-skip>Pular série</button>
+          <button type="button" class="guided-link" data-guided-time-direct hidden>Registrar sem cronômetro</button>
           <button type="button" class="guided-link" data-guided-correct-last hidden>Corrigir anterior</button>
         </div>
         <p class="guided-screen__sync" data-guided-sync hidden></p>
@@ -126,6 +154,26 @@ Modo foco do treino guiado (docs/plans/curva-treino-guiado-modo-foco-plan.md).
           <button type="button" class="guided-link" data-workout-guided-extra hidden>Fazer outra série livre</button>
         </div>
         <p class="guided-screen__sync" data-guided-sync hidden></p>
+      </footer>
+    </section>
+
+    <section class="guided-screen" data-guided-screen="hold" hidden>
+      <div class="guided-screen__body guided-rest">
+        <div class="guided-ring" data-guided-ring="hold">
+          <svg class="guided-ring__svg" viewBox="0 0 240 240" aria-hidden="true" focusable="false"><circle class="guided-ring__track" cx="120" cy="120" r="108"/><circle class="guided-ring__progress" data-ring-progress cx="120" cy="120" r="108"/></svg>
+          <span class="guided-ring__center">
+            <span class="guided-sr">Tempo restante</span>
+            <span class="guided-ring__value" data-ring-value role="timer"></span>
+            <span class="guided-ring__receipt" data-guided-hold-name></span>
+            <span class="guided-ring__status" data-guided-hold-goal></span>
+          </span>
+        </div>
+      </div>
+      <footer class="guided-screen__foot">
+        <button type="button" class="guided-cta" data-guided-hold-stop>Parar e registrar</button>
+        <div class="guided-screen__links">
+          <button type="button" class="guided-link" data-guided-hold-cancel>Cancelar série</button>
+        </div>
       </footer>
     </section>
 
@@ -207,7 +255,7 @@ Modo foco do treino guiado (docs/plans/curva-treino-guiado-modo-foco-plan.md).
             <label class="guided-field__label" for="guided-correct-weight">Carga</label>
             <div class="guided-stepper">
               <button type="button" class="guided-stepper__button" data-guided-step="correct-weight" data-delta="-1" aria-label="Diminuir carga">−</button>
-              <span class="guided-stepper__value"><input id="guided-correct-weight" class="guided-stepper__input" data-workout-guided-correct-weight inputmode="decimal" autocomplete="off" placeholder="—"><span class="guided-stepper__unit">kg</span></span>
+              <span class="guided-stepper__value"><input id="guided-correct-weight" class="guided-stepper__input" data-workout-guided-correct-weight inputmode="decimal" maxlength="6" autocomplete="off" placeholder="—"><span class="guided-stepper__unit">kg</span></span>
               <button type="button" class="guided-stepper__button" data-guided-step="correct-weight" data-delta="1" aria-label="Aumentar carga">+</button>
             </div>
           </div>
@@ -215,7 +263,7 @@ Modo foco do treino guiado (docs/plans/curva-treino-guiado-modo-foco-plan.md).
             <label class="guided-field__label" for="guided-correct-reps">Repetições</label>
             <div class="guided-stepper">
               <button type="button" class="guided-stepper__button" data-guided-step="correct-reps" data-delta="-1" aria-label="Uma repetição a menos">−</button>
-              <span class="guided-stepper__value"><input id="guided-correct-reps" class="guided-stepper__input guided-stepper__input--reps" data-workout-guided-correct-reps inputmode="numeric" autocomplete="off" placeholder="—"><span class="guided-stepper__unit">reps</span></span>
+              <span class="guided-stepper__value"><input id="guided-correct-reps" class="guided-stepper__input guided-stepper__input--reps" data-workout-guided-correct-reps inputmode="numeric" maxlength="3" autocomplete="off" placeholder="—"><span class="guided-stepper__unit">reps</span></span>
               <button type="button" class="guided-stepper__button" data-guided-step="correct-reps" data-delta="1" aria-label="Uma repetição a mais">+</button>
             </div>
           </div>

@@ -34,19 +34,16 @@ from .views import (
     PublicWorkoutTemplatePreviewView,
     PublicWorkoutWeeklyReviewView,
 )
+from .views.public_workout_opens import PublicWorkoutProgramOpenView
 from .views.public_workout_sessions import PublicWorkoutSessionView
 from .views.public_workout_push import (
-    PublicWorkoutPushSubscriptionView, PublicWorkoutPushVerificationView, PublicWorkoutRestAlertView,
+    PublicWorkoutPushSubscriptionView, PublicWorkoutRestAlertView,
 )
 
 
 urlpatterns = [
     path('<slug:plan_slug>/sessao', PublicWorkoutSessionView.as_view(), name='public-workout-session'),
     path('<slug:plan_slug>/push', PublicWorkoutPushSubscriptionView.as_view(), name='public-workout-push'),
-    path(
-        '<slug:plan_slug>/push/verificacao', PublicWorkoutPushVerificationView.as_view(),
-        name='public-workout-push-verification',
-    ),
     path('<slug:plan_slug>/push/descanso', PublicWorkoutRestAlertView.as_view(), name='public-workout-push-rest'),
     path('sw.js', PublicWorkoutServiceWorkerView.as_view(), name='public-workout-sw'),
     path('offline/', PublicWorkoutOfflineView.as_view(), name='public-workout-offline'),
@@ -58,6 +55,7 @@ urlpatterns = [
         name='public-workout-backup-carga',
     ),
     path('<slug:plan_slug>/carga', PublicWorkoutRecordLoadView.as_view(), name='public-workout-record-load'),
+    path('<slug:plan_slug>/abertura', PublicWorkoutProgramOpenView.as_view(), name='public-workout-program-open'),
     path(
         '<slug:plan_slug>/onboarding',
         PublicWorkoutOnboardingCompleteView.as_view(),

@@ -28,6 +28,50 @@
     min-width: 0;
 }
 
+/* O halo fora do cartão criava uma área rolável invisível. Ao focar o
+   textarea, o browser rolava o cartão e cortava os rótulos à esquerda. */
+.smart-paste-card::after {
+    right: 0;
+    bottom: 0;
+}
+
+.smart-paste-source-field {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.smart-paste-source-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.smart-paste-source-tools .button.secondary {
+    width: auto;
+    min-height: 44px;
+    flex: 0 0 auto;
+}
+
+.smart-paste-source-status {
+    margin: 0;
+    color: var(--theme-text-secondary);
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.smart-paste-source-field > small {
+    color: var(--theme-text-secondary);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+}
+
+.smart-paste-source-status[hidden] {
+    display: none;
+}
+
 /* Preview empty state — shown when no text has been organised yet */
 .smart-paste-empty-state {
     display: flex;
@@ -177,6 +221,12 @@ body[data-theme="dark"] .smart-paste-card .coach-wod-editor-head .eyebrow {
     text-align: center;
 }
 
+.smart-paste-date-field {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
 .smart-paste-date-input-wrap {
     display: grid;
     grid-template-columns: minmax(5.5rem, max-content) minmax(0, max-content);
@@ -187,52 +237,53 @@ body[data-theme="dark"] .smart-paste-card .coach-wod-editor-head .eyebrow {
     max-width: 100%;
 }
 
+.smart-paste-date-picker-control {
+    position: relative;
+    display: grid;
+    min-width: 0;
+    border-radius: 12px;
+}
+
+.smart-paste-date-picker-control:focus-within {
+    outline: 2px solid var(--theme-accent-primary);
+    outline-offset: 3px;
+}
+
+/* O campo cobre toda a superfície visual: Safari recebe um toque real,
+   mesmo ao cancelar ou selecionar novamente a data já preenchida. */
 .smart-paste-native-picker {
-    position: fixed;
-    top: -100vh;
-    left: -100vw;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
     padding: 0;
     border: 0;
     opacity: 0;
-    pointer-events: none;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    clip-path: inset(50%);
-    white-space: nowrap;
-    appearance: none;
+    cursor: pointer;
     /* Tema do calendário nativo (light por padrão) */
     color-scheme: light;
     accent-color: var(--theme-accent-primary);
+}
+
+.smart-paste-native-picker::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    cursor: pointer;
 }
 
 body[data-theme="dark"] .smart-paste-native-picker {
     /* Calendário nativo com tema escuro quando o app está em dark mode */
     color-scheme: dark;
     accent-color: var(--theme-accent-primary);
-}
-
-/*
- * Botão de seleção de data: badge "só 2ª" para indicar a restrição ao usuário.
- * Implementado via ::after para não alterar o HTML.
- */
-.smart-paste-date-trigger::after {
-    content: 'só 2ª';
-    display: inline-block;
-    font-size: 0.65rem;
-    font-weight: 700;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
-    padding: 0.1rem 0.38rem;
-    border-radius: 4px;
-    margin-left: 0.45rem;
-    background: color-mix(in srgb, var(--theme-accent-primary) 14%, transparent);
-    color: var(--theme-accent-primary);
-    border: 1px solid color-mix(in srgb, var(--theme-accent-primary) 30%, transparent);
-    vertical-align: middle;
-    line-height: 1.4;
 }
 
 .smart-paste-textarea {
@@ -251,10 +302,7 @@ body[data-theme="dark"] .smart-paste-native-picker {
     min-width: 0;
     max-width: 100%;
     white-space: nowrap;
-}
-
-.smart-paste-date-trigger[data-smart-date-button]::after {
-    content: none;
+    pointer-events: none;
 }
 
 .smart-paste-date-trigger-icon {
@@ -1033,6 +1081,27 @@ body[data-theme="dark"] .smart-paste-native-picker {
 
 .smart-paste-resolution-notice p {
     margin: 0;
+}
+
+.smart-paste-duplicate-day {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0.5rem 0;
+}
+
+.smart-paste-duplicate-day pre {
+    max-height: 12rem;
+    overflow: auto;
+    margin: 0;
+    padding: 0.7rem;
+    border: 1px solid var(--theme-border-soft);
+    border-radius: 8px;
+    background: var(--theme-surface-secondary);
+    color: var(--theme-text-primary);
+    font: inherit;
+    font-size: 0.8rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .coach-wod-form-stack label.smart-paste-normalization-acknowledgement {

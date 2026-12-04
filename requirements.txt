@@ -1,6 +1,6 @@
 Django==6.0.8
 django-tenants==3.10.1
-djangorestframework==3.17.2
+djangorestframework==3.18.3
 dj-database-url==3.1.2
 gunicorn==26.2.0
 psycopg[binary]==3.2.13
@@ -17,5 +17,5 @@ stripe==15.5.1
 cryptography==50.0.0
 # Security floor for transitive environment dependencies flagged by Safety.
 pillow==13.0.0
-requests==2.33.1
+requests==2.34.2
 pywebpush==2.4.0
