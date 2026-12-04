@@ -658,18 +658,22 @@ class StudentIdentityFlowTests(TestCase):
         # Aquece o caminho (1a request pode pagar custos de cache frio) para medir
         # o estado estavel, como em tests/test_performance.py.
         self.client.get(url)
-        # Teto com margem: o caminho mede 6 queries hoje (warm). Usamos um teto <=10
+        # Teto com margem: o caminho mede 6 queries hoje (warm). Usamos um teto <=13
         # (em vez de assertNumQueries exato) para tolerar +1/-N de drift de
         # schema/middleware sem virar flaky — equivalente ao exact=False do
-        # django_assert_num_queries em tests/test_performance.py.
+        # django_assert_num_queries em tests/test_performance.py. Teto subiu de
+        # 10 para 13 no bump Django 6.1/django-tenants>=3.14 (#188): 3 SET
+        # search_path a mais nas trocas public<->tenant deste caminho, mesmo
+        # com TENANT_LIMIT_SET_CALLS=True -- confirmado que sao as mesmas
+        # queries reais de antes, nenhuma N+1 nova.
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertLessEqual(
-            len(ctx.captured_queries), 10,
-            f'Landing usou {len(ctx.captured_queries)} queries — acima do orcamento de 10',
+            len(ctx.captured_queries), 13,
+            f'Landing usou {len(ctx.captured_queries)} queries — acima do orcamento de 13',
         )
 
     @override_settings(

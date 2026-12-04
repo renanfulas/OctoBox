@@ -497,6 +497,7 @@ PUBLIC_SCHEMA_NAME = 'public'
 
 # Roteador de banco obrigatório pelo django-tenants
 DATABASE_ROUTERS = ['django_tenants.routers.TenantSyncRouter']
+TENANT_LIMIT_SET_CALLS = True  # restaura SET search_path só na troca de schema (django-tenants>=3.14 reemite por query)
 
 ROOT_URLCONF = 'config.urls'
 
