@@ -69,7 +69,7 @@ PT_TO_EN_TERMS: tuple[tuple[str, str], ...] = (
     ('supino declinado', 'decline bench press'),
     ('supino reto', 'bench press'),
     ('supino', 'bench press'),
-    ('desenvolvimento militar', 'military press'),
+    ('desenvolvimento militar', 'overhead press'),
     ('desenvolvimento', 'shoulder press'),
     ('rosca direta', 'bicep curl'),
     ('rosca martelo', 'hammer curl'),
@@ -83,6 +83,7 @@ PT_TO_EN_TERMS: tuple[tuple[str, str], ...] = (
     ('puxada frontal', 'lat pulldown'),
     ('puxada alta', 'lat pulldown'),
     ('puxador alto', 'lat pulldown'),
+    ('puxada na barra fixa', 'pull up'),
     ('puxada', 'pulldown'),
     ('puxador', 'pulldown'),
     ('barra fixa', 'pull up'),
@@ -90,10 +91,10 @@ PT_TO_EN_TERMS: tuple[tuple[str, str], ...] = (
     ('elevacao de pernas', 'leg raise'),
     ('elevacao de joelhos', 'knee raise'),
     ('crucifixo invertido', 'reverse fly'),
-    ('crucifixo', 'chest fly'),
+    ('crucifixo', 'pec fly'),
     ('triceps testa', 'skull crusher'),
     ('triceps frances', 'overhead tricep extension'),
-    ('triceps corda', 'tricep pushdown'),
+    ('triceps corda', 'tricep rope pushdown'),
     ('triceps coice', 'tricep kickback'),
     ('triceps', 'tricep'),
     ('biceps', 'bicep'),
@@ -136,6 +137,19 @@ PT_TO_EN_TERMS: tuple[tuple[str, str], ...] = (
     ('em pe', 'standing'),
     ('bulgaro', 'bulgarian'),
     ('sumo', 'sumo'),
+    ('assistida', 'assisted'),
+    ('assistido', 'assisted'),
+    ('invertido', 'reverse'),
+    ('invertida', 'reverse'),
+    # Preposicoes/artigos sem valor semantico pro match — so diluem a busca
+    # fuzzy (ex.: "remada sentada NO cabo" vs "Machine Seated Cable Row").
+    ('no', ''),
+    ('na', ''),
+    ('do', ''),
+    ('da', ''),
+    ('de', ''),
+    ('em', ''),
+    ('com', ''),
 )
 
 _PT_TO_EN_LOOKUP: dict[str, str] = dict(PT_TO_EN_TERMS)
@@ -152,7 +166,8 @@ def translate_pt_terms(text: str) -> str:
     reconhece no dicionario).
     """
     normalized = _strip_accents(text or '').lower()
-    return _PT_TERM_PATTERN.sub(lambda match: _PT_TO_EN_LOOKUP[match.group(0)], normalized)
+    translated = _PT_TERM_PATTERN.sub(lambda match: _PT_TO_EN_LOOKUP[match.group(0)], normalized)
+    return re.sub(r'\s+', ' ', translated).strip()
 
 
 __all__ = ['PT_TO_EN_TERMS', 'translate_pt_terms']
