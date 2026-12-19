@@ -23,7 +23,10 @@ from pathlib import Path
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
+from config.asset_version import static_asset_version
 from config.env_loader import load_project_env
+from config.settings.privacy import build_privacy_settings
+from config.settings.release_paths import build_release_path_settings
 from shared_support.box_runtime import box_partitioned_key_function, build_box_cache_key_prefix
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -258,9 +261,10 @@ if not SECRET_KEY:
     raise ImproperlyConfigured(
         'DJANGO_SECRET_KEY deve ser definida como variavel de ambiente ou no arquivo .env.'
     )
-
-PHONE_BLIND_INDEX_KEY = env_str('PHONE_BLIND_INDEX_KEY', 'dev-default-blind-index-key')
-
+globals().update(build_privacy_settings(env_bool, env_list_alias, env_str))
+# Coach de voz (docs/plans/curva-coach-voz-guiada.md): flag geral desligada; PLANS = beta por slug.
+CURVA_COACH_VOICE_ENABLED = env_bool('CURVA_COACH_VOICE_ENABLED', False)
+CURVA_COACH_VOICE_PLANS = env_list('CURVA_COACH_VOICE_PLANS')
 # Stripe — credenciais e price IDs do programa Early Adopters.
 # Os Price IDs sao criados no Stripe Dashboard (Catalog → Products) e copiados aqui via .env.
 # Quando vazios, o checkout publico degrada para fluxo manual (Renan contata via WhatsApp).
@@ -466,6 +470,9 @@ MIDDLEWARE = [
 
     # Auth do aluno — resolve tenant DO ALUNO antes de qualquer query de domínio (Sprint 4)
     'student_app.middleware.student_auth.StudentAuthMiddleware',
+
+    # O fence precisa rodar após a resolução do tenant para cobrir views e writes.
+    'control.write_fence_middleware.TenantWriteFenceMiddleware',
 ]
 
 STUDENT_LOGIN_URL = '/aluno/auth/login/'
@@ -547,8 +554,7 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = '/static/'
-STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_DIRS = [path for path in [BASE_DIR / 'static'] if path.exists()]
+globals().update(build_release_path_settings(BASE_DIR))
 # 🚀 Cache Estratégico (Epic 8 Performance)
 # Aumentamos o TTL para 5 minutos (300s) para evitar recomputações frequentes de contagens pesadas no shell.
 SHELL_COUNTS_CACHE_TTL_SECONDS = env_int('SHELL_COUNTS_CACHE_TTL_SECONDS', 300)
@@ -557,7 +563,7 @@ STUDENT_HOME_CACHE_TTL_SECONDS = env_int('STUDENT_HOME_CACHE_TTL_SECONDS', 30)
 STUDENT_RM_CACHE_TTL_SECONDS = env_int('STUDENT_RM_CACHE_TTL_SECONDS', 300)
 STUDENT_WOD_CACHE_TTL_SECONDS = env_int('STUDENT_WOD_CACHE_TTL_SECONDS', 21600)
 STATIC_ASSET_SCAN_TTL_SECONDS = env_int('STATIC_ASSET_SCAN_TTL_SECONDS', 300)
-STATIC_ASSET_VERSION = env_str('STATIC_ASSET_VERSION', env_str('RENDER_GIT_COMMIT', '1'))
+STATIC_ASSET_VERSION = static_asset_version(os.environ)
 # URL publica do GPT customizado SmartPlan (configurar apos publicar no chat.openai.com).
 # Enquanto vazio, o card SmartPlan no editor mostra estado "em configuracao".
 SMARTPLAN_GPT_URL = env_str('SMARTPLAN_GPT_URL', '')
@@ -635,11 +641,6 @@ PUBLIC_WORKOUT_SERVICE_POLICY_VERSION = env_str(
 PUBLIC_WORKOUT_TERMS_VERSION = env_str('PUBLIC_WORKOUT_TERMS_VERSION', '2026-09-20')
 PUBLIC_WORKOUT_PRIVACY_VERSION = env_str('PUBLIC_WORKOUT_PRIVACY_VERSION', '2026-09-20')
 PUBLIC_WORKOUT_PUBLIC_BASE_URL = env_str('PUBLIC_WORKOUT_PUBLIC_BASE_URL', '')
-# Entrega 4 (corte pra workout.html, docs/plans/public-workouts-produtizacao-corda.md):
-# escape hatch de rollout canario/kill switch. Slug listado aqui continua
-# servindo o template legado por-cliente (bruno.html etc.) mesmo com
-# PublicWorkoutProgram ativo — reverte por env var + restart, sem deploy.
-PUBLIC_WORKOUT_LEGACY_TEMPLATE_SLUGS = frozenset(filter(None, env_str('PUBLIC_WORKOUT_LEGACY_TEMPLATE_SLUGS', '').split(',')))
 # Quem recebe o aviso quando uma assinatura do corredor vira ACTIVE (venda
 # nova ou reativacao apos suspensao/atraso) — ver reactivate_subscription em
 # public_workouts/billing.py e notify_staff_new_subscription em notifications.py.
@@ -669,6 +670,7 @@ STUDENT_EMAIL_PROVIDER = env_str('STUDENT_EMAIL_PROVIDER', 'smtp')
 STUDENT_EMAIL_FROM = env_str('STUDENT_EMAIL_FROM')
 STUDENT_RESEND_API_KEY = env_str('STUDENT_RESEND_API_KEY')
 STUDENT_RESEND_WEBHOOK_SECRET = env_str('STUDENT_RESEND_WEBHOOK_SECRET')
+PAYMENT_NOTIFICATION_RESEND_WEBHOOK_SECRET = env_str('PAYMENT_NOTIFICATION_RESEND_WEBHOOK_SECRET')
 # Sem isto, o backend SMTP do Django nao aplica timeout nenhum ao socket —
 # um provedor de email travado prenderia a thread de envio (background ou
 # nao) para sempre. A confirmacao de pagamento e o onboarding do Early

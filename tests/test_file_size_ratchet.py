@@ -41,11 +41,13 @@ LINE_CEILINGS = {
     # +1 no #357: campo PublicWorkoutTrainingSet.duration_seconds (isometria). Mover
     # model de arquivo dentro de um PR de feature é mais arriscado que 1 linha; o
     # split de models é a Fase 5 do plano.
-    'public_workouts/models.py': 1540,
+    # +1 no #386: o model novo foi para program_open_models.py (28 linhas a menos
+    # aqui); a linha que sobra é a fachada que o reexporta, somada ao campo
+    # idempotency_key do #393.
+    'public_workouts/models.py': 1541,
     'public_workouts/services.py': 1534,
     'student_app/views/public_workout_views.py': 1332,
     'student_identity/public_workout_views.py': 1200,
-    'public_workouts/parser.py': 1088,
     'catalog/views/student_views.py': 1077,
     'public_workouts/templatetags/public_workouts_extras.py': 988,
     'templates/public_workouts/workout.html': 772,
@@ -54,14 +56,13 @@ LINE_CEILINGS = {
     'operations/manager_workspace_queries.py': 933,
     'student_app/application/use_cases.py': 915,
     'operations/workout_board_views.py': 909,
-    'config/settings/base.py': 815,
+    'config/settings/base.py': 818,  # +3 P03: instala o middleware depois da resolução tenant.
     'public_workouts/notifications.py': 813,
-    'boxcore/management/commands/seed_south_sp_box.py': 778,
+    'boxcore/management/commands/seed_south_sp_box.py': 780,  # +2 P03: aplica o fence ao seed tenant.
     'public_workouts/admin.py': 765,
     'dashboard/presentation.py': 761,
     'control/services.py': 732,
-    'integrations/stripe/router.py': 710,
-    'operations/forms.py': 706,
+    'integrations/stripe/router.py': 731,  # +21 P03: resolve Box e mantém webhook sob o write fence.
     'dashboard/dashboard_snapshot_queries.py': 684,
     'student_app/models.py': 682,
     'operations/workout_editor_actions.py': 670,

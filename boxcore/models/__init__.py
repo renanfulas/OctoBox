@@ -30,6 +30,9 @@ from .finance import (
     MembershipPlan,
     Payment,
     PaymentMethod,
+    PaymentNotificationDelivery,
+    PaymentNotificationDeliveryEvent,
+    PaymentNotificationDeliveryStatus,
     PaymentStatus,
 )
 from .onboarding import IntakeSource, IntakeStatus, StudentIntake
@@ -71,6 +74,9 @@ __all__ = [
     'MembershipPlan',
     'Payment',
     'PaymentMethod',
+    'PaymentNotificationDelivery',
+    'PaymentNotificationDeliveryEvent',
+    'PaymentNotificationDeliveryStatus',
     'PaymentStatus',
     'SessionStatus',
     'WorkoutProgram',

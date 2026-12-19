@@ -70,6 +70,12 @@
   navigator.serviceWorker.register('/renan/sw.js?slug=' + encodeURIComponent(slug), {
     scope: '/renan/',
   }).catch(function () {});
+  // F0 offline-first: a ficha e as filas (IndexedDB) não podem ser expurgadas
+  // pelo navegador com registros pendentes de envio. O pedido é silencioso
+  // (sem prompt no Chrome/Safari para PWA instalado) e a recusa é inofensiva.
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(function () {});
+  }
 
   showAvailable();
   window.addEventListener('beforeinstallprompt', function (event) {
@@ -81,4 +87,33 @@
   if (profileButton) profileButton.addEventListener('click', install);
   window.addEventListener('appinstalled', showInstalled);
   if (displayMode.addEventListener) displayMode.addEventListener('change', showAvailable);
+
+  // Bug do WebKit (iOS 26, webkit.org/show_bug.cgi?id=300990): video
+  // autoplay/muted trava no primeiro frame (parece imagem estatica) dentro
+  // de um "Home Screen web app" apos reabrir. target="_blank" cross-origin
+  // (ex.: link do MuscleWiki no treino) dentro do app instalado mantem a
+  // navegacao nesse mesmo contexto standalone (sem chrome de Safari), entao
+  // o link herda o bug. Navegar sem target forca o iOS a entregar pro
+  // Safari de verdade, que nao e afetado. Portado de _base.html (template
+  // legado removido quando workout.html virou o template universal) — o
+  // bug e' do contexto standalone, nao de um template especifico.
+  if (isIOS && isInstalled()) {
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('a[target="_blank"]');
+      if (!link) {
+        return;
+      }
+      var linkOrigin;
+      try {
+        linkOrigin = new URL(link.href, window.location.href).origin;
+      } catch (error) {
+        return;
+      }
+      if (linkOrigin === window.location.origin) {
+        return;
+      }
+      event.preventDefault();
+      window.location.href = link.href;
+    });
+  }
 }());
