@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 import requests
 from django.conf import settings
+from shared_support.anthropic_headers import anthropic_workspace_headers
 
 from .retrieval import RetrievalHit
 
@@ -170,6 +171,7 @@ def _generate_with_anthropic(*, question: str, hits: list[RetrievalHit]) -> str:
             'x-api-key': api_key,
             'anthropic-version': ANTHROPIC_API_VERSION,
             'Content-Type': 'application/json',
+            **anthropic_workspace_headers(),
         },
         json=payload,
         timeout=getattr(settings, 'PROJECT_RAG_REMOTE_TIMEOUT_SECONDS', 30),
