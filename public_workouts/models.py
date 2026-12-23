@@ -49,10 +49,13 @@ from __future__ import annotations
 import re
 import uuid
 
-from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
+from .program_draft_models import (  # noqa: F401
+    PublicWorkoutProgramDraft, PublicWorkoutProgramDraftSource, PublicWorkoutProgramDraftStatus,
+    PublicWorkoutProgramEditRequest, PublicWorkoutProgramEditStatus,
+)
 from .program_open_models import PublicWorkoutProgramOpen, PublicWorkoutProgramOpenDevice  # noqa: F401
 
 from model_support.base import TimeStampedModel
@@ -398,85 +401,6 @@ class PublicWorkoutOutboxMessage(models.Model):
         ordering = ['next_attempt_at', 'created_at']
 
 
-class PublicWorkoutProgramDraftSource(models.TextChoices):
-    AI_GENERATED = 'ai_generated', 'Gerado por IA'
-    MANUAL = 'manual', 'Manual'
-
-
-class PublicWorkoutProgramDraftStatus(models.TextChoices):
-    PENDING_REVIEW = 'pending_review', 'Aguardando revisão'
-    APPROVED = 'approved', 'Aprovado'
-    REJECTED = 'rejected', 'Rejeitado'
-
-
-class PublicWorkoutProgramDraft(models.Model):
-    """Rascunho de programa pendente de revisão humana — NUNCA visível ao
-    aluno (isso é PublicWorkoutProgram, tabela irmã, imutável).
-
-    Existe porque `publish_program()`/PublicWorkoutProgram nao tem — e nunca
-    tiveram — um estado "ainda nao publicado": toda linha nasce com
-    `is_active=True` no mesmo transaction.atomic() que a cria (ver
-    services.py). Em vez de adicionar um status "pendente" na tabela imutavel
-    (arriscando algum leitor esquecer de filtrar por is_active/exp0r conteudo
-    nao revisado), este e' o padrao ja usado no app pra "conteudo aceito
-    passar por revisao antes de virar snapshot real": staging table +
-    aprovacao chama a funcao de publicacao existente sem modifica-la — mesmo
-    espirito de PublicWorkoutMealPlanAdmin (admin.py), so que aqui o rascunho
-    E' mutavel ate ser aprovado (nao ha versao publicada ainda pra proteger).
-
-    `training_profile_snapshot` e' copia congelada (nao FK) do que a IA viu
-    no momento da geracao — PublicWorkoutTrainingProfile e' mutavel (E12,
-    revalidacao), entao so' um snapshot responde "o que a IA realmente leu"
-    de forma estavel depois que o aluno editar a propria anamnese.
-    """
-
-    # String reference (nao a classe direto): PublicWorkoutAccount so' e'
-    # definida mais abaixo neste mesmo arquivo (secao "Corredor de treinos —
-    # conta, login e backup") — PublicWorkoutProgramDraft fica perto de
-    # PublicWorkoutProgram de proposito (tabelas irmas), nao perto de Account.
-    account = models.ForeignKey('PublicWorkoutAccount', on_delete=models.CASCADE, related_name='program_drafts')
-    slug = models.CharField(max_length=50, db_index=True)
-    payload = models.JSONField()
-    base_program = models.ForeignKey(
-        PublicWorkoutProgram, null=True, blank=True, on_delete=models.PROTECT,
-        related_name='revision_drafts',
-    )
-    source = models.CharField(max_length=20, choices=PublicWorkoutProgramDraftSource.choices)
-    status = models.CharField(
-        max_length=16,
-        choices=PublicWorkoutProgramDraftStatus.choices,
-        default=PublicWorkoutProgramDraftStatus.PENDING_REVIEW,
-        db_index=True,
-    )
-    training_profile_snapshot = models.JSONField(default=dict, blank=True)
-    ai_model = models.CharField(max_length=64, blank=True)
-    generation_error = models.TextField(blank=True)
-    reviewed_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
-    )
-    reviewed_at = models.DateTimeField(null=True, blank=True)
-    rejection_reason = models.CharField(max_length=255, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ['-created_at']
-        constraints = [
-            # So' um rascunho PENDENTE por vez por (aluno, slug) — clique
-            # duplo em "Gerar rascunho com IA" nao cria dois; revisar/rejeitar
-            # o existente libera gerar outro (a constraint e' parcial, so'
-            # trava enquanto status='pending_review').
-            models.UniqueConstraint(
-                fields=['account', 'slug'],
-                condition=models.Q(status=PublicWorkoutProgramDraftStatus.PENDING_REVIEW),
-                name='unique_pending_review_draft_per_account_slug',
-            ),
-        ]
-
-    def __str__(self) -> str:
-        return f'{self.slug} draft [{self.status}] ({self.source})'
-
-
 # ---------------------------------------------------------------------------
 # Corredor de treinos — conta, login e backup (Onda B1 do CORDA).
 #
@@ -607,6 +531,26 @@ class PublicWorkoutPushSubscription(TimeStampedModel):
     """Inscricao Web Push vinculada a uma conta Curva, nunca a StudentIdentity."""
 
     account = models.ForeignKey(PublicWorkoutAccount, on_delete=models.CASCADE, related_name='push_subscriptions')
+    endpoint = models.URLField(max_length=2048, unique=True)
+    subscription = models.JSONField(default=dict)
+    user_agent = models.CharField(max_length=255, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_error = models.CharField(max_length=120, blank=True)
+    last_push_sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class PublicWorkoutStaffPushSubscription(TimeStampedModel):
+    """Inscricao Web Push do lado staff (Renan/Giovanna), espelho de
+    PublicWorkoutPushSubscription mas vinculada a PublicWorkoutStaffCredential
+    em vez de PublicWorkoutAccount. Nunca compartilha tabela com a do aluno —
+    mesmo principio de separacao de mundos de staff_auth.py."""
+
+    credential = models.ForeignKey(
+        PublicWorkoutStaffCredential, on_delete=models.CASCADE, related_name='push_subscriptions',
+    )
     endpoint = models.URLField(max_length=2048, unique=True)
     subscription = models.JSONField(default=dict)
     user_agent = models.CharField(max_length=255, blank=True)

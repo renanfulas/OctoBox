@@ -1,10 +1,6 @@
-{% load static %}<!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Analytics — Curva</title>
-<link rel="stylesheet" href="{% static 'css/public_workouts/account.css' %}">
-<link rel="stylesheet" href="{% static 'css/public_workouts/staff_ops.css' %}">
-</head>
-<body class="curva-ops">
+{% extends 'public_workouts/coach/_base.html' %}
+{% block page_title %}Analytics — Curva{% endblock %}
+{% block body %}
 <main class="curva-ops-shell">
   <header class="curva-ops-topbar">
     <a href="{% url 'public-workout-coach-roster' %}" class="curva-ops-brand">Cur<span>va</span> · operação</a>
@@ -278,4 +274,4 @@
 
   <p class="curva-ops-footer">Aberturas contam a partir desta versão (recarregar a página em até 30 min não conta de novo). Volume = séries de trabalho (sem aquecimento/aproximação).</p>
 </main>
-</body></html>
+{% endblock %}

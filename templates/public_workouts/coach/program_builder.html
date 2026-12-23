@@ -1,0 +1,165 @@
+{% extends 'public_workouts/coach/_base.html' %}
+{% load static %}
+{% block page_title %}Treino de {{ student_label }} — Curva{% endblock %}
+{% block body %}
+<main class="curva-ops-shell curva-build" data-builder{% if running %} data-status-url="{% url 'public-workout-coach-program-status' account.pk %}"{% endif %}>
+  <header class="curva-ops-topbar">
+    <a href="{% url 'public-workout-coach-roster' %}" class="curva-ops-brand">Cur<span>va</span> · operação</a>
+    <nav class="curva-ops-nav">
+      <a href="{% url 'public-workout-activation-queue' %}">Fila de ativação</a>
+      <a href="{% url 'public-workout-coach-roster' %}">Alunos</a>
+      <a href="{% url 'public-workout-coach-analytics' %}">Analytics</a>
+    </nav>
+    <div class="curva-ops-user">
+      <span>{{ staff_username }}</span>
+      <form method="post" action="{% url 'public-workout-staff-logout' %}">{% csrf_token %}<button type="submit">Sair</button></form>
+    </div>
+  </header>
+
+  <p><a href="{% url 'public-workout-coach-student-detail' account.pk %}" class="curva-ops-back-link">← {{ student_label }}</a></p>
+
+  <div class="curva-build-head">
+    <h1>Treino de {{ student_label }}</h1>
+    {% if draft %}<span class="curva-ops-pill is-warning">Rascunho</span>
+    {% elif active %}<span class="curva-ops-pill is-success">Publicado · v{{ active.version }}</span>{% endif %}
+  </div>
+  <p class="curva-ops-meta">
+    {% if program_label %}{{ program_label }} · {{ weeks }} semana{{ weeks|pluralize }}{% endif %}
+    {% if draft and change_count %} · {{ change_count }} mudança{{ change_count|pluralize }}{% endif %}
+  </p>
+
+  {% for message in messages %}
+  <div class="curva-ops-notice{% if message.tags == 'error' %} is-error{% endif %}" role="status">{{ message }}</div>
+  {% endfor %}
+
+  {% if running %}
+  <div class="curva-build-running" role="status">
+    <span class="curva-build-spinner" aria-hidden="true"></span>
+    <div>
+      <strong>Preparando as mudanças…</strong>
+      <p class="curva-ops-meta">“{{ running.instruction }}”. Pode levar um ou dois minutos.</p>
+      <p class="curva-ops-meta"><a href="">Atualizar agora</a></p>
+    </div>
+  </div>
+  {% elif last_request.status == 'failed' %}
+  <div class="curva-ops-notice is-error" role="alert">{{ last_request.error }}</div>
+  {% elif last_request.reply and draft %}
+  <div class="curva-build-reply">{{ last_request.reply }}</div>
+  {% endif %}
+
+  {% if locked_history %}
+  <p class="curva-ops-meta">O rascunho foi editado fora desta tela; as mudanças anteriores não podem mais ser desfeitas.</p>
+  {% endif %}
+
+  {% if days %}
+  <nav class="curva-build-tabs" aria-label="Dias do treino">
+    {% for day in days %}
+    <button type="button" class="curva-build-tab" data-day-tab="{{ day.ref }}" aria-selected="{% if day.ref == selected_day %}true{% else %}false{% endif %}">
+      <strong>{{ day.short }}</strong><span>{{ day.title }}</span>{% if day.changed %}<i aria-label="com mudanças"></i>{% endif %}
+    </button>
+    {% endfor %}
+  </nav>
+
+  {% for day in days %}
+  <section class="curva-build-day" data-day-panel="{{ day.ref }}"{% if day.ref != selected_day %} hidden{% endif %}>
+    {% if day.focus %}<p class="curva-ops-meta">{{ day.focus }}</p>{% endif %}
+    {% for change in day.changes %}
+    <form method="post" class="curva-build-change">{% csrf_token %}
+      <input type="hidden" name="change_id" value="{{ change.id }}"><input type="hidden" name="dia" value="{{ day.ref }}">
+      <span>{{ change.line }}</span>
+      <button type="submit" name="action" value="desfazer"{% if running %} disabled{% endif %}>Desfazer</button>
+    </form>
+    {% endfor %}
+    <ol class="curva-build-rows">
+      {% for row in day.rows %}
+      <li class="curva-build-row{% if row.tag %} is-changed{% endif %}{% if row.biset %} is-biset{% endif %}">
+        <div class="curva-build-row__head">
+          <strong>{{ row.name }}</strong>
+          {% if row.tag %}<span class="curva-ops-pill is-info">{{ row.tag }}</span>{% endif %}
+          {% if row.biset %}<span class="curva-ops-pill">bi-set</span>{% endif %}
+        </div>
+        <p>{{ row.reps }}{% if row.rir %} · {{ row.rir }}{% endif %}</p>
+        <p class="curva-build-row__meta">{% if row.load %}{{ row.load }} · {% endif %}{% if row.rest %}{{ row.rest }}{% endif %}{% if row.last_load %}{% if row.rest %} · {% endif %}última carga {{ row.last_load }}{% endif %}</p>
+        {% if row.restriction %}<p class="curva-build-row__warning">Conferir: restrição declarada de {{ row.restriction }}.</p>{% endif %}
+        {% if row.unguided %}<p class="curva-build-row__warning">Este formato não vira séries no app; o aluno registra livre.</p>{% endif %}
+        {% for change in row.changes %}
+        <form method="post" class="curva-build-change">{% csrf_token %}
+          <input type="hidden" name="change_id" value="{{ change.id }}"><input type="hidden" name="dia" value="{{ day.ref }}">
+          <span>{{ change.line }}</span>
+          <button type="submit" name="action" value="desfazer"{% if running %} disabled{% endif %}>Desfazer</button>
+        </form>
+        {% endfor %}
+      </li>
+      {% empty %}
+      <li class="curva-ops-empty">Dia sem exercícios: ele não entra no treino publicado.</li>
+      {% endfor %}
+    </ol>
+    {% for change in day.removed %}
+    <form method="post" class="curva-build-change is-removed">{% csrf_token %}
+      <input type="hidden" name="change_id" value="{{ change.id }}"><input type="hidden" name="dia" value="{{ day.ref }}">
+      <span>{{ change.line }}</span>
+      <button type="submit" name="action" value="desfazer"{% if running %} disabled{% endif %}>Desfazer</button>
+    </form>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  {% elif not running %}
+  <div class="curva-ops-empty">
+    {% if has_profile %}Ainda não há treino. Peça abaixo e ele é montado a partir da anamnese.
+    {% else %}Este aluno ainda não preencheu a anamnese, então não dá para montar o treino.{% endif %}
+  </div>
+  {% endif %}
+
+  {% if other_records %}
+  <section class="curva-ops-card curva-build-others" aria-label="Outras mudanças">
+    <h2 class="curva-ops-section-title">Outras mudanças</h2>
+    {% for record in other_records %}
+    <form method="post" class="curva-build-record{% if record.state != 'active' %} is-off{% endif %}">{% csrf_token %}
+      <input type="hidden" name="change_id" value="{{ record.id }}">
+      <div>
+        <strong>{{ record.title }}</strong>{% if record.state == 'undone' %} <span class="curva-ops-pill">desfeita</span>{% endif %}
+        {% for detail in record.details %}<p>{{ detail }}</p>{% endfor %}
+      </div>
+      {% if record.state == 'undone' %}<button type="submit" name="action" value="refazer"{% if running %} disabled{% endif %}>Refazer</button>
+      {% elif record.state == 'active' %}<button type="submit" name="action" value="desfazer"{% if running %} disabled{% endif %}>Desfazer</button>{% endif %}
+    </form>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if not running and days or not running and has_profile %}
+  <form method="post" class="curva-build-ask">{% csrf_token %}
+    <label for="instruction">{% if days %}O que muda neste treino?{% else %}Como deve ser o treino?{% endif %}</label>
+    <textarea id="instruction" name="instruction" maxlength="{{ max_length }}" rows="3"
+      placeholder="{% if days %}Ex.: tira o agachamento, o joelho incomodou{% else %}Opcional. Ex.: 3 dias, prioridade em glúteo{% endif %}">{% if last_request.status == 'failed' %}{{ last_request.instruction }}{% endif %}</textarea>
+    {% if days %}
+    <div class="curva-build-chips">
+      {% for label, text in shortcuts %}<button type="button" data-shortcut="{{ text }}">{{ label }}</button>{% endfor %}
+    </div>
+    {% endif %}
+    {% if not draft and active and has_profile %}
+    <label class="curva-build-zero"><input type="checkbox" name="from_zero" value="1"> Ignorar o treino atual e começar do zero pela anamnese</label>
+    {% elif not days %}
+    <input type="hidden" name="from_zero" value="{% if not draft %}1{% endif %}">
+    {% endif %}
+    <button type="submit" name="action" value="pedir" class="curva-ops-primary-button">{% if days %}Pedir mudanças{% else %}Montar treino{% endif %}</button>
+  </form>
+  {% endif %}
+
+  {% if draft %}
+  <div class="curva-build-actions">
+    <a href="{% url 'public-workout-coach-program-preview' account.pk %}" class="curva-ops-secondary-button">Ver como aluno</a>
+    <form method="post" data-confirm="Publicar para {{ student_label }}? O aluno recebe o aviso de treino novo.">{% csrf_token %}
+      <button type="submit" name="action" value="publicar" class="curva-ops-primary-button"{% if running or publish_blocker %} disabled{% endif %}>Publicar</button>
+    </form>
+  </div>
+  {% if publish_blocker and not running %}<p class="curva-ops-meta">{{ publish_blocker }}</p>{% endif %}
+  <form method="post" class="curva-build-discard" data-confirm="Descartar o rascunho? O treino publicado continua como está.">{% csrf_token %}
+    <button type="submit" name="action" value="descartar">Descartar rascunho</button>
+  </form>
+  {% endif %}
+</main>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{% static 'js/public_workouts/coach-builder.js' %}" defer></script>
+{% endblock %}

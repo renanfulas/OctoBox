@@ -58,6 +58,7 @@ from .public_workout_access import (
 
 def _render_public_workout_html(
     plan_slug: str, *, account_id: int | None = None,
+    preview_program: dict | None = None, preview_back_url: str = '',
 ) -> str:
     """Renderiza `/renan/<slug>` pelo template unico (`public_workouts/workout.html`).
     Os arquivos HTML por aluno foram removidos: sem `PublicWorkoutProgram`
@@ -71,6 +72,10 @@ def _render_public_workout_html(
     `account_id=None` (visitante sem sessao B1 resolvida ainda) degrada
     para `trends_by_movement`/`one_rep_max_by_movement`/`load_history`
     vazios — nunca quebra a pagina, so mostra a aba Cargas sem historico.
+
+    `preview_program` e a previa do app do treinador ("Ver como aluno"): usa
+    este payload no lugar do publicado e carrega so os scripts de navegacao,
+    nada que grave ou registre service worker.
     """
     plan = _get_public_workout_entry(plan_slug)
 
@@ -87,12 +92,13 @@ def _render_public_workout_html(
         require_nutrition_tier,
     )
 
-    program = get_active_program(slug=plan.slug)
+    preview_mode = preview_program is not None
+    program = preview_program if preview_mode else get_active_program(slug=plan.slug)
     if program is None:
         raise Http404('Treino publico nao encontrado.')
 
     guided_session = None
-    if account_id is not None:
+    if account_id is not None and not preview_mode:
         from public_workouts.training_sessions import active_session
 
         guided_session = active_session(account_id=account_id, plan_slug=plan.slug)
@@ -185,9 +191,11 @@ def _render_public_workout_html(
         'custom_checkout_available': custom_checkout_available,
         'payment_setup_pending': payment_setup_pending,
         'account_email': account_email,
-        'guided_account_scope': account_id or '',
+        'guided_account_scope': '' if preview_mode else account_id or '',
         'nutrition_unlocked': nutrition_unlocked,
-        'show_onboarding_wizard': show_onboarding_wizard,
+        'show_onboarding_wizard': show_onboarding_wizard and not preview_mode,
+        'preview_mode': preview_mode,
+        'preview_back_url': preview_back_url,
         'push_public_key': getattr(settings, 'STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY', '').strip(),
         'push_configured': curva_push_configured(),
         'coach_voice_enabled': coach_voice_enabled_for(plan.slug),

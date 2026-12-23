@@ -261,3 +261,57 @@ body.curva-ops{min-height:100vh;margin:0;background:radial-gradient(circle at 82
   .curva-an-evo-list li{grid-template-columns:1fr auto;gap:4px 12px}
   .curva-an-evo-spark{grid-row:span 2}
 }
+
+.curva-ops-push{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.curva-ops-push p{margin:0}
+
+/* Montagem do treino (coach/program_builder.html). Celular primeiro: uma
+   coluna, o treino no centro e o campo de pedido logo abaixo dele. */
+.curva-ops-primary-button{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:11px 22px;border:0;border-radius:14px;background:var(--curve-cyan);color:#06101a;font:inherit;font-weight:850;text-decoration:none;cursor:pointer}
+.curva-ops-primary-button:disabled{opacity:.45;cursor:not-allowed}
+.curva-build{max-width:720px}
+.curva-build .curva-ops-notice{margin:14px 0}
+.curva-build-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.curva-build-head h1{margin:0;font-size:1.45rem;letter-spacing:-.03em}
+.curva-build-reply{margin:14px 0;padding:12px 14px;border-left:3px solid var(--curve-cyan);border-radius:0 12px 12px 0;background:rgba(0,229,255,.06);font-size:.9rem}
+.curva-build-running{display:flex;gap:14px;margin:14px 0;padding:16px;border:1px solid var(--curve-border);border-radius:16px;background:rgba(16,24,42,.8)}
+.curva-build-running p a{color:var(--curve-cyan)}
+.curva-build-spinner{flex:none;width:22px;height:22px;border:3px solid rgba(0,229,255,.2);border-top-color:var(--curve-cyan);border-radius:50%;animation:curva-build-spin .9s linear infinite}
+@keyframes curva-build-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.curva-build-spinner{animation:none}}
+.curva-build-tabs{display:flex;gap:8px;overflow-x:auto;margin:16px 0 8px;padding-bottom:4px}
+.curva-build-tab{position:relative;flex:1 0 96px;display:grid;gap:2px;padding:9px 12px;border:1px solid var(--curve-border);border-radius:12px;background:rgba(16,24,42,.7);color:var(--curve-muted);font:inherit;text-align:left;cursor:pointer}
+.curva-build-tab strong{font-size:.86rem}
+.curva-build-tab span{font-size:.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.curva-build-tab[aria-selected="true"]{border-color:var(--curve-cyan);color:var(--curve-text)}
+.curva-build-tab i{position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--curve-cyan)}
+.curva-build-rows{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.curva-build-row{padding:12px 14px;border:1px solid var(--curve-border);border-radius:14px;background:rgba(16,24,42,.7)}
+.curva-build-row.is-changed{border-color:rgba(0,229,255,.45)}
+.curva-build-row.is-biset{border-left:3px solid #818cf8}
+.curva-build-row__head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.curva-build-row__head strong{flex:1 1 180px}
+.curva-build-row p{margin:4px 0 0;font-size:.86rem}
+.curva-build-row p:empty{display:none}
+.curva-build-row__meta{color:var(--curve-muted);font-size:.78rem!important}
+.curva-build-row__warning{color:#fde68a}
+.curva-build-change{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 0;padding-top:8px;border-top:1px dashed var(--curve-border);font-size:.78rem;color:var(--curve-muted)}
+.curva-build-change.is-removed{margin:0 0 8px;padding:10px 14px;border:1px dashed var(--curve-border);border-radius:14px;text-decoration-color:var(--curve-muted)}
+.curva-build-change button,.curva-build-record button,.curva-build-discard button{flex:none;min-height:36px;padding:6px 4px;border:0;background:none;color:var(--curve-cyan);font:inherit;font-size:.8rem;font-weight:700;cursor:pointer}
+.curva-build-change button:disabled,.curva-build-record button:disabled{opacity:.4}
+.curva-build-others{margin-top:16px}
+.curva-build-record{display:flex;justify-content:space-between;gap:12px;margin:0;padding:10px 0;border-top:1px solid var(--curve-border);font-size:.86rem}
+.curva-build-record p{margin:2px 0 0;color:var(--curve-muted);font-size:.8rem}
+.curva-build-record.is-off strong{color:var(--curve-muted)}
+.curva-build-ask{display:grid;gap:10px;margin-top:18px;padding:16px;border:1px solid var(--curve-border);border-radius:18px;background:rgba(16,24,42,.85)}
+.curva-build-ask>label{font-weight:800}
+.curva-build-ask textarea{width:100%;resize:vertical;border:1px solid var(--curve-border);border-radius:13px;background:#0b1221;color:var(--curve-text);padding:12px 14px;font:inherit;font-size:1rem}
+.curva-build-ask textarea:focus{outline:2px solid rgba(0,229,255,.55);outline-offset:1px}
+.curva-build-chips{display:flex;gap:8px;flex-wrap:wrap}
+.curva-build-chips button{min-height:36px;padding:6px 14px;border:1px solid var(--curve-border);border-radius:999px;background:rgba(0,229,255,.06);color:var(--curve-cyan);font:inherit;font-size:.8rem;font-weight:700;cursor:pointer}
+.curva-build-zero{display:flex;gap:8px;align-items:flex-start;font-size:.82rem!important;font-weight:400!important;color:var(--curve-muted)}
+.curva-build-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.curva-build-actions form{margin:0;display:grid}
+.curva-build-actions a{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.curva-build-discard{margin-top:8px;text-align:center}
+.curva-build-discard button{color:var(--curve-muted)}
