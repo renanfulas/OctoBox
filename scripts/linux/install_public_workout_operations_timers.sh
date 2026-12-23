@@ -13,6 +13,7 @@ units=(
   octobox-public-workout-outbox
   octobox-public-workout-operations
   octobox-public-workout-metrics
+  octobox-curva-owner-report
   octobox-signal-mesh-retries
 )
 # Workers longos (sem timer): o aviso do fim do descanso precisa de 1-2 s de
@@ -39,4 +40,4 @@ for unit in "${services[@]}"; do
   systemctl restart "${unit}.service"
 done
 systemctl --no-pager status "${services[@]/%/.service}" | head -n 20 || true
-systemctl list-timers 'octobox-public-workout-*' 'octobox-signal-mesh-retries.timer' --no-pager
+systemctl list-timers 'octobox-public-workout-*' 'octobox-curva-owner-report.timer' 'octobox-signal-mesh-retries.timer' --no-pager
