@@ -1,6 +1,6 @@
 # Curva — Coach de voz no treino guiado (plano)
 
-Status: em execução · atualizado 2026-11-15 · voz única (Renan)
+Status: em execução · atualizado 2026-12-04 · voz do Renan em duas entregas (Conversa + História na contagem)
 
 ## Objetivo
 
@@ -12,7 +12,9 @@ app). Barato, offline-first, sem serviço pago.
 
 | Tema | Decisão | Evidência |
 |---|---|---|
-| Geração | VoiceStudio local (RTX 5060), perfil `4db30ba2`, `speed=0.88`, `steps=64` | ~6,5 s de GPU por frase; custo zero |
+| Geração | VoiceStudio local (RTX 5060), perfil `4db30ba2` (Conversa), `speed=0.88`, `steps=64` | ~5–6,5 s de GPU por frase; custo zero |
+| Voz da contagem | Perfil `37d4ed8f` ("Renan (clone história)", referência gravada com emoção) em **toda** fala `count_*`; o resto fica na Conversa. Nunca troca de voz no meio de uma série | Escuta A/B de 2026-12-04 (top set de 8, AMRAP 10 → parou em 13): Renan escolheu a História |
+| Repetição | Fala com número dita toda série tem 2–3 textos (`templates`); o app reveza pelo texto, não pelo número | Revisão de 2026-12-04: "Descansa…" e "Vamos fazer N…" saíam iguais ~20× por treino; "melhor série do dia" a cada top set |
 | Quando gerar | Em lote, na máquina do Renan, por `scripts/coach_voice/build_coach_voice.py` | Sem GPU na VPS; funciona offline |
 | Forma das falas | **Frase inteira** quando há número de carga; nada abaixo de ~1,5 s | Teste de escuta 2026-11-12: pedaços curtos "comem" sílabas; versão B aprovada |
 | Master | WAV float 32 bits em `~/.octobox/coach_voice_masters` (fora do repo), cache por hash | Re-edição sem regerar |
@@ -109,6 +111,23 @@ inclusive o pacote v2 publicado. `remover_estalo()` no tratamento corta do
 começo até o fim desse silêncio; como os masters ficam guardados, corrigir não
 custa GPU. Os MP3 do v2 nunca mudam no lugar (cache do SW), por isso v3.
 
+### Pacote v4 (2026-12-04)
+
+1.257 falas. Muda em relação ao v3:
+- **Contagem na voz História** (`voice: { profile_id: "37d4ed8f" }` em todo
+  `count_*`, mantendo `speed: 0.95` da reta final). O anúncio da série, que
+  toca ~15 s antes, segue na Conversa: a troca cai entre o descanso e o toque
+  em "Contar comigo", nunca no meio da contagem.
+- **Mais de um texto** nas falas com número (`templates` em `per_load` /
+  `per_value`): `set_top` e `load` (2), `set_reps` e `rest_start` (3),
+  `count_last` (2), `count_stop` (3). Ids ganham `_v<n>`
+  (`set_top__kg82_5_v2`); texto único mantém o id antigo.
+- **Top set** diz "a melhor série do exercício" (antes: "do dia", falso a
+  partir da 2ª top set).
+- Player: `pickValue()` sorteia o texto na hora de tocar, com o contador por
+  texto (`set_top#2`), para carga ou descanso novo não abrir sempre com o
+  texto 1. O pré-cache leva todos os textos das falas da prescrição.
+
 ### QA automático (`--qa`, implementado)
 
 O VoiceStudio transcreve (`/v1/audio/transcriptions`, ~9 s fixos por chamada
@@ -166,6 +185,7 @@ prescrição do aluno (~10–30 arquivos, < 3 MB).
 | 2. Pacote | gerador + pacote v2 (370 falas, 23 MB) + treino-exemplo com música | ✅ 2026-11-15 — Renan aprovou: voz clara por cima da música |
 | 3. QA automático | transcrição + regeração | ✅ 2026-11-16 (`--qa`, pacote v3) |
 | 4b. Contagem intra-série | "Contar comigo" / "Parei" na top set e AMRAP + 408 falas | ✅ 2026-11-16 atrás da mesma flag · ⏳ teste no iPhone |
+| 4c. Menos repetição | Contagem na voz História + 2–3 textos nas falas com número (pacote v4) | ⏳ 2026-12-04 gerando · escuta do Renan antes de publicar |
 | 4. Player no guiado | `guided-voice.js` + toggle e regra de volume no lançador + cache offline no SW + testes | ✅ 2026-11-15 atrás de `CURVA_COACH_VOICE_ENABLED` (desligado) · 2026-11-16 beta por aluno em `CURVA_COACH_VOICE_PLANS` (slugs, ex.: `andressa-cristina`) · ⏳ teste no iPhone |
 | 5. Piloto | 3–5 alunos | a fazer |
 | 6. App nativo | Capacitor: pausar/voltar ou abaixar o Spotify + tela bloqueada | depois do piloto |
