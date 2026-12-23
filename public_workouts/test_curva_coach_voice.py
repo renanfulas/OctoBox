@@ -19,7 +19,9 @@ from public_workouts.schema import build_example_payload
 from public_workouts.services import publish_program
 from public_workouts.test_curva_rest_alerts import _student
 
-PACK = Path(settings.BASE_DIR) / 'static' / 'audio' / 'coach' / 'v3'
+PACK = Path(settings.BASE_DIR) / 'static' / 'audio' / 'coach' / 'v4'
+# Voz História do Renan: só a contagem da top set / AMRAP (copy.yaml).
+HISTORIA = '37d4ed8f'
 
 
 class CoachVoiceLauncherTest(TestCase):
@@ -34,22 +36,6 @@ class CoachVoiceLauncherTest(TestCase):
             'action': 'entrar_link', 'token': str(token.token), 'next': '/renan/bruno',
         })
 
-    @override_settings(CURVA_COACH_VOICE_ENABLED=False)
-    def test_off_by_default_the_page_has_no_trace_of_the_voice(self):
-        page = self.client.get('/renan/bruno')
-        self.assertEqual(page.status_code, 200)
-        self.assertNotContains(page, 'data-coach-voice')
-        self.assertNotContains(page, 'guided-voice.js')
-
-    @override_settings(CURVA_COACH_VOICE_ENABLED=True)
-    def test_on_the_launcher_offers_the_toggle_and_points_to_the_pack(self):
-        page = self.client.get('/renan/bruno')
-        self.assertContains(page, 'data-coach-voice-manifest="/static/audio/coach/v3/manifest.json"')
-        self.assertContains(page, 'data-coach-voice-base="/static/audio/coach/v3/"')
-        self.assertContains(page, 'data-coach-voice-toggle')
-        self.assertContains(page, 'guided-voice.js')
-        self.assertContains(page, 'data-guided-count-start')
-
     @override_settings(CURVA_COACH_VOICE_ENABLED=False, CURVA_COACH_VOICE_PLANS=['bruno'])
     def test_beta_list_turns_the_voice_on_only_for_the_listed_plan(self):
         page = self.client.get('/renan/bruno')
@@ -62,6 +48,22 @@ class CoachVoiceLauncherTest(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertNotContains(page, 'data-coach-voice')
         self.assertNotContains(page, 'guided-voice.js')
+
+    @override_settings(CURVA_COACH_VOICE_ENABLED=False)
+    def test_off_by_default_the_page_has_no_trace_of_the_voice(self):
+        page = self.client.get('/renan/bruno')
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'data-coach-voice')
+        self.assertNotContains(page, 'guided-voice.js')
+
+    @override_settings(CURVA_COACH_VOICE_ENABLED=True)
+    def test_on_the_launcher_offers_the_toggle_and_points_to_the_pack(self):
+        page = self.client.get('/renan/bruno')
+        self.assertContains(page, 'data-coach-voice-manifest="/static/audio/coach/v4/manifest.json"')
+        self.assertContains(page, 'data-coach-voice-base="/static/audio/coach/v4/"')
+        self.assertContains(page, 'data-coach-voice-toggle')
+        self.assertContains(page, 'guided-voice.js')
+        self.assertContains(page, 'data-guided-count-start')
 
     @override_settings(CURVA_COACH_VOICE_ENABLED=False)
     def test_off_the_focus_screen_has_no_count_button(self):
@@ -99,8 +101,11 @@ class CoachVoicePackTest(TestCase):
         for n in (1, 8, 30):
             for variant in range(1, 5):
                 self.assertIn(f'count__r{n}_v{variant}', clips)
-            for event in ('count_last', 'count_goal', 'count_stop'):
-                self.assertIn(f'{event}__r{n}', clips)
+            self.assertIn(f'count_goal__r{n}', clips)
+            for variant in (1, 2):
+                self.assertIn(f'count_last__r{n}_v{variant}', clips)
+            for variant in (1, 2, 3):
+                self.assertIn(f'count_stop__r{n}_v{variant}', clips)
         self.assertIn('count_half__r15', clips)
         self.assertIn('count_left2__r28', clips)
         self.assertIn('count_left1__r29', clips)
@@ -110,5 +115,22 @@ class CoachVoicePackTest(TestCase):
     def test_loads_cover_dumbbells_by_the_kilo_and_barbells_by_two_and_a_half(self):
         clips = self.manifest['clips']
         for kg in ('13', '27', '22_5', '82_5', '300'):
-            self.assertIn(f'set_top__kg{kg}', clips)
-            self.assertIn(f'load__kg{kg}', clips)
+            for variant in (1, 2):
+                self.assertIn(f'set_top__kg{kg}_v{variant}', clips)
+                self.assertIn(f'load__kg{kg}_v{variant}', clips)
+
+    def test_repeated_announcements_have_more_than_one_text(self):
+        # Teste de escuta de 2026-12-04: texto único repetia ~20 vezes por treino.
+        clips = self.manifest['clips']
+        for variant in (1, 2, 3):
+            self.assertIn(f'set_reps__r8_v{variant}', clips)
+            self.assertIn(f'rest_start__s90_v{variant}', clips)
+        self.assertNotIn('melhor série do dia', json.dumps(self.manifest, ensure_ascii=False))
+
+    def test_only_the_count_uses_the_story_voice(self):
+        # Nunca troca de voz no meio da série: a contagem inteira é História,
+        # anúncio, carga, reps e descanso ficam na voz padrão.
+        default = self.manifest['voice']['profile_id']
+        for key, clip in self.manifest['clips'].items():
+            expected = HISTORIA if key.startswith('count') else default
+            self.assertEqual(clip.get('profile_id', default), expected, key)

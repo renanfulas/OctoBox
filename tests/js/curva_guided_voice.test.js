@@ -365,3 +365,78 @@ test('pré-cache da contagem só entra quando o treino tem top set ou AMRAP', ()
   assert.ok(top.includes('count_last__r8.mp3') && top.includes('count_stop__r5.mp3'));
   assert.ok(!top.includes('count_last__r9.mp3'), 'só as falas desta meta');
 });
+
+/* ---------- pacote v4: falas com número e mais de um texto ---------- */
+const v4Ids = ['workout_start__v1', 'exercise_start__v1', 'set_plain__v1', 'set_feeder__v1', 'set_logged__v1',
+  'set_top_noload__v1', 'load_unknown__v1', 'count_setup_top__v1', 'count_setup_max__v1', 'count_go__v1',
+  'count_push__v1', 'count_done_top__v1'];
+['82_5', '60'].forEach((kg) => [1, 2].forEach((v) => v4Ids.push(`set_top__kg${kg}_v${v}`, `load__kg${kg}_v${v}`)));
+[90, 60].forEach((seg) => [1, 2, 3].forEach((v) => v4Ids.push(`rest_start__s${seg}_v${v}`)));
+[8, 10].forEach((n) => [1, 2, 3].forEach((v) => v4Ids.push(`set_reps__r${n}_v${v}`)));
+for (let n = 1; n <= 30; n += 1) {
+  for (let v = 1; v <= 4; v += 1) v4Ids.push(`count__r${n}_v${v}`);
+  ['count_half', 'count_left2', 'count_left1', 'count_goal', 'count_safety'].forEach((e) => v4Ids.push(`${e}__r${n}`));
+  [1, 2].forEach((v) => v4Ids.push(`count_last__r${n}_v${v}`));
+  [1, 2, 3].forEach((v) => v4Ids.push(`count_stop__r${n}_v${v}`, `count_beyond__r${n}_v${v}`));
+}
+const v4Manifest = {
+  beep: 'bip.mp3', tick: 'tick.mp3', go: 'go.mp3',
+  clips: Object.fromEntries(v4Ids.map((id) => [id, { file: `${id}.mp3` }])),
+};
+
+function v4Fixture() {
+  let clock = 0;
+  const played = [];
+  const voice = Voice.create({
+    manifest: v4Manifest, baseUrl: '/a/',
+    audio: { play: (url) => { played.push(url.replace('/a/', '').replace('.mp3', '')); return Promise.resolve(); }, unlock() {}, stop() {} },
+    storage: { getItem: () => 'on', setItem() {} },
+    wait: (ms) => { clock += ms; return ms >= 300 ? new Promise((resolve) => setImmediate(resolve)) : Promise.resolve(); },
+    now: () => clock,
+  });
+  return { voice, played, advance: (ms) => { clock += ms; } };
+}
+
+test('v4: carga, top set e reps revezam pelo texto, não pelo número', () => {
+  const used = {};
+  const say = (series) => [...Voice.setPhrases(v4Manifest, step(series), used)];
+  assert.deepEqual(say({ stage: 'top', weight_kg: 82.5, reps: 8 }), ['set_top__kg82_5_v1', 'set_reps__r8_v1']);
+  // Outra carga e outras reps: o texto 1 já foi dito, vem o 2.
+  assert.deepEqual(say({ stage: 'top', weight_kg: 60, reps: 10 }), ['set_top__kg60_v2', 'set_reps__r10_v2']);
+  assert.deepEqual(say({ stage: 'feeder', weight_kg: 60, reps: 8 }), ['set_feeder__v1', 'load__kg60_v1', 'set_reps__r8_v3']);
+  assert.deepEqual(say({ stage: 'top', weight_kg: 83.75, reps: 12 }), ['set_top_noload__v1'], 'fora do pacote: sem número');
+});
+
+test('v4: o "Descansa" troca de texto a cada série, mesmo com descansos diferentes', async () => {
+  const { voice, played } = v4Fixture();
+  const s = step({ stage: 'plain' });
+  for (const rest of [90, 60, 90, 60]) await voice.setRecorded({ step: s, next: s, restSeconds: rest });
+  assert.deepEqual(played.filter((id) => id.startsWith('rest_start')),
+    ['rest_start__s90_v1', 'rest_start__s60_v2', 'rest_start__s90_v3', 'rest_start__s60_v1']);
+});
+
+test('v4: a contagem sorteia o texto da última rep e do fechamento na hora de tocar', async () => {
+  const { voice, played, advance } = v4Fixture();
+  const top = step({ stage: 'top', reps: 3 });
+  assert.equal(Voice.countPlan(v4Manifest, top).reps[2].id, 'count_last__r3', 'o roteiro guarda o id base');
+  await voice.countStart(top, {});
+  await settle();
+  await voice.countStart(top, {});
+  await settle();
+  assert.deepEqual(played.filter((id) => id.startsWith('count_last')), ['count_last__r3_v1', 'count_last__r3_v2']);
+
+  let stopped = null;
+  await voice.countStart(step({ stage: 'max', reps: 8 }), { onRep: (n) => { if (n === 4) { advance(3000); stopped = voice.countStop(); } } });
+  await settle();
+  assert.equal(stopped, 4);
+  assert.equal(played.at(-1), 'count_stop__r4_v1');
+});
+
+test('v4: pré-cache leva todos os textos das falas da prescrição', () => {
+  const { voice } = v4Fixture();
+  const urls = voice.urlsFor([{ series: [{ stage: 'top', weight_kg: 82.5, reps: 8, rest_seconds: 90 }] }])
+    .map((u) => u.replace('/a/', '').replace('.mp3', ''));
+  ['set_top__kg82_5_v1', 'set_top__kg82_5_v2', 'load__kg82_5_v2', 'set_reps__r8_v3', 'rest_start__s90_v3',
+    'count_last__r8_v2', 'count_stop__r5_v3'].forEach((id) => assert.ok(urls.includes(id), id));
+  assert.ok(!urls.includes('set_top__kg60_v1') && !urls.includes('rest_start__s60_v1'), 'outras cargas ficam fora');
+});

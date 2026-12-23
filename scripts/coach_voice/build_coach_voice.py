@@ -112,6 +112,16 @@ def kg_id(kg: float) -> str:
 
 
 # ---------------------------------------------------------------- itens
+def _moldes(spec: dict) -> list[str]:
+    """`templates` (mais de um texto para a mesma fala com número) ou `template`."""
+    return spec.get('templates') or [spec['template']]
+
+
+def _sufixo(i: int, moldes: list[str]) -> str:
+    # Texto único mantém o id antigo (set_reps__r8); vários ganham _v<n>.
+    return f'_v{i}' if len(moldes) > 1 else ''
+
+
 def expandir(copy: dict, only: set[str] | None) -> list[dict]:
     r = copy['ranges']
     faixas = r['kg'] if isinstance(r['kg'], list) else [r['kg']]
@@ -131,31 +141,33 @@ def expandir(copy: dict, only: set[str] | None) -> list[dict]:
         if 'variants' in spec:
             for i, texto in enumerate(spec['variants'], 1):
                 itens.append({'id': f'{evento}__v{i}', 'event': evento, 'variant': i, 'text': texto})
-        elif spec.get('per_load'):
-            for kg in kgs:
-                itens.append({'id': f'{evento}__kg{kg_id(kg)}', 'event': evento, 'kg': kg,
-                              'text': spec['template'].format(kg=kg_texto(kg))})
-        elif spec.get('per_value') == 'reps':
-            for n in reps:
-                itens.append({'id': f'{evento}__r{n}', 'event': evento, 'reps': n,
-                              'text': spec['template'].format(reps=reps_texto(n))})
-        elif spec.get('per_value') == 'count':
-            faixa = spec.get('range', {'min': 1, 'max': 30})
-            moldes = spec.get('templates') or [spec['template']]
-            for n in range(faixa['min'], faixa['max'] + 1):
-                numero = extenso(n)
-                for i, molde in enumerate(moldes, 1):
-                    sufixo = f'_v{i}' if len(moldes) > 1 else ''
+            continue
+        moldes = _moldes(spec)
+        for i, molde in enumerate(moldes, 1):
+            sufixo = _sufixo(i, moldes)
+            if spec.get('per_load'):
+                for kg in kgs:
+                    itens.append({'id': f'{evento}__kg{kg_id(kg)}{sufixo}', 'event': evento, 'kg': kg,
+                                  'variant': i, 'text': molde.format(kg=kg_texto(kg))})
+            elif spec.get('per_value') == 'reps':
+                for n in reps:
+                    itens.append({'id': f'{evento}__r{n}{sufixo}', 'event': evento, 'reps': n, 'variant': i,
+                                  'text': molde.format(reps=reps_texto(n))})
+            elif spec.get('per_value') == 'count':
+                faixa = spec.get('range', {'min': 1, 'max': 30})
+                for n in range(faixa['min'], faixa['max'] + 1):
+                    numero = extenso(n)
                     itens.append({'id': f'{evento}__r{n}{sufixo}', 'event': evento, 'reps': n, 'variant': i,
                                   'text': molde.format(N=numero[0].upper() + numero[1:], reps=reps_texto(n))})
-        elif spec.get('per_value') == 'rest':
-            for seg in r['rest']:
-                itens.append({'id': f'{evento}__s{seg}', 'event': evento, 'seconds': seg,
-                              'text': spec['template'].format(seg=descanso_texto(seg))})
+            elif spec.get('per_value') == 'rest':
+                for seg in r['rest']:
+                    itens.append({'id': f'{evento}__s{seg}{sufixo}', 'event': evento, 'seconds': seg, 'variant': i,
+                                  'text': molde.format(seg=descanso_texto(seg))})
     for item in itens:  # "Descansa. trinta segundos" → "Descansa. Trinta segundos"
-        item['text'] = re.sub(r'([.!?]\s+)([a-zà-ú])', lambda m: m.group(1) + m.group(2).upper(), item['text'])
+        texto = re.sub(r'([.!?]\s+)([a-zà-ú])', lambda m: m.group(1) + m.group(2).upper(), item['text'])
+        item['text'] = texto[0].upper() + texto[1:]  # "{seg} de descanso" → "Noventa segundos de descanso"
         voz = copy['events'][item['event']].get('voice')
-        if voz:  # ex.: speed 0.95 nas falas da reta final da série
+        if voz:  # ex.: voz História + speed 0.95 nas falas da reta final da série
             item['voice'] = voz
     return itens
 
@@ -456,7 +468,7 @@ def main() -> int:
                                  'file': destino.name, 'hash': chave,
                                  'duration_s': round(len(y) / sr, 2)}
             if 'voice' in item:
-                clips[item['id']]['speed'] = voz['speed']
+                clips[item['id']].update(speed=voz['speed'], profile_id=voz['profile_id'])
         if args.qa and 'qa' not in clips[item['id']]:
             para_qa.append({'id': item['id'], 'text': item['text'], 'voz': voz, 'master': master,
                             'destino': destino, 'sr': sr, 'y': (tratar(x, sr) if y is None else y).astype(np.float32)})

@@ -42,18 +42,42 @@
     return Object.keys(manifest.clips || {}).filter(function (id) { return id.indexOf(prefix) === 0; }).sort();
   }
 
-  // Revezamento sem repetir: a variante menos usada na sessão, em ordem estável.
-  function pick(manifest, event, used) {
-    var options = variants(manifest, event);
+  // Revezamento sem repetir: a opção menos usada na sessão, em ordem estável.
+  // `key` diz o que conta como "a mesma" (padrão: o próprio id).
+  function leastUsed(options, used, key) {
     if (!options.length) return null;
+    key = key || function (id) { return id; };
     var choice = options.reduce(function (best, id) {
-      return (used[id] || 0) < (used[best] || 0) ? id : best;
+      return (used[key(id)] || 0) < (used[key(best)] || 0) ? id : best;
     }, options[0]);
-    used[choice] = (used[choice] || 0) + 1;
+    used[key(choice)] = (used[key(choice)] || 0) + 1;
     return choice;
   }
 
+  function pick(manifest, event, used) { return leastUsed(variants(manifest, event), used); }
+
   function has(manifest, id) { return !!(manifest.clips && manifest.clips[id]); }
+
+  // Fala com número e mais de um texto (pacote v4): o id base vira
+  // `<id>_v1`, `<id>_v2`… (set_top__kg82_5_v2). Pacote de texto único
+  // continua com o id base.
+  function valueOptions(manifest, id) {
+    if (!id) return [];
+    if (has(manifest, id)) return [id];
+    var prefix = id + '_v';
+    return Object.keys(manifest.clips || {}).filter(function (key) { return key.indexOf(prefix) === 0; }).sort();
+  }
+
+  function hasValue(manifest, id) { return valueOptions(manifest, id).length > 0; }
+
+  // Reveza pelo TEXTO, não pelo número: o "Descansa" de 90 s e o de 60 s contam
+  // juntos, senão toda carga ou descanso novo abriria sempre com o texto 1.
+  function textKey(id) {
+    var match = /^(.+?)__.*_v(\d+)$/.exec(id);
+    return match ? match[1] + '#' + match[2] : id;
+  }
+
+  function pickValue(manifest, id, used) { return leastUsed(valueOptions(manifest, id), used, textKey); }
 
   // Falas que anunciam uma série: fase + carga + reps (+ "é a última").
   function setPhrases(manifest, step, used) {
@@ -64,20 +88,20 @@
     var ids = [];
     if (series.stage === 'top') {
       var top = 'set_top__kg' + kgKey(kg);
-      ids.push(hasKg && has(manifest, top) ? top : pick(manifest, 'set_top_noload', used));
+      ids.push(hasKg && hasValue(manifest, top) ? pickValue(manifest, top, used) : pick(manifest, 'set_top_noload', used));
     } else {
       var intro = { prep: hasKg ? 'set_prep_loaded' : 'set_prep', feeder: 'set_feeder', max: 'set_max' }[series.stage]
         || 'set_plain';
       ids.push(pick(manifest, intro, used));
       if (hasKg) {
         var load = 'load__kg' + kgKey(kg);
-        ids.push(has(manifest, load) ? load : pick(manifest, 'load_unknown', used));
+        ids.push(hasValue(manifest, load) ? pickValue(manifest, load, used) : pick(manifest, 'load_unknown', used));
       }
     }
     // Faixa de reps ("1-3") fica na tela: o pacote só tem número único.
     var reps = Number(series.reps);
     var exact = reps > 0 && (series.reps_max == null || Number(series.reps_max) === reps);
-    if (exact && has(manifest, 'set_reps__r' + reps)) ids.push('set_reps__r' + reps);
+    if (exact) ids.push(pickValue(manifest, 'set_reps__r' + reps, used));
     if (step.setNumber === step.movement.series.length) ids.push(pick(manifest, 'set_last', used));
     return ids.filter(function (id) { return id && has(manifest, id); });
   }
@@ -108,7 +132,8 @@
 
   // Roteiro: cada rep com a fala e o instante em que ela termina (ms desde o
   // "valendo"). A fala sai no alto da subida; na última da top set, o "sobe,
-  // sobe" entra no fundo da descida (pushMs).
+  // sobe" entra no fundo da descida (pushMs). O id é o base (count_last__r8):
+  // o texto da vez (_v1, _v2…) é sorteado na hora de tocar.
   function countPlan(manifest, step) {
     var mode = countMode(step);
     if (!mode || !manifest) return null;
@@ -142,7 +167,7 @@
       } else {
         id = 'count__r' + n + '_v' + (cue % 4 + 1); cue += 1;
       }
-      if (!has(manifest, id)) id = has(manifest, 'count__r' + n + '_v1') ? 'count__r' + n + '_v1' : null;
+      if (!hasValue(manifest, id)) id = has(manifest, 'count__r' + n + '_v1') ? 'count__r' + n + '_v1' : null;
       reps.push({ n: n, id: id, endMs: at + dur, pushMs: push });
       at += dur;
     }
@@ -326,7 +351,7 @@
           events.push({ t: go + rep.endMs - 100, run: function (late, when) {
             counting.done = rep.n;
             counting.doneAt = when;
-            cue(late, [clip(rep.id)]);
+            cue(late, [clip(pickValue(manifest, rep.id, used))]);
             if (hooks.onRep) hooks.onRep(rep.n);
           } });
         });
@@ -366,19 +391,21 @@
         if (!manifest) return [];
         var ids = Object.keys(manifest.clips).filter(function (id) { return !/__(kg|r|s)\d/.test(id); });
         var counts = false;
+        // Todos os textos de cada fala: o sorteio acontece offline, na academia.
+        var add = function (id) { ids.push.apply(ids, valueOptions(manifest, id)); };
         movements.forEach(function (movement) {
           movement.series.forEach(function (series) {
-            if (series.weight_kg > 0) ids.push('set_top__kg' + kgKey(series.weight_kg), 'load__kg' + kgKey(series.weight_kg));
-            if (series.reps > 0) ids.push('set_reps__r' + Number(series.reps));
-            if (series.rest_seconds > 0) ids.push('rest_start__s' + Number(series.rest_seconds));
+            if (series.weight_kg > 0) { add('set_top__kg' + kgKey(series.weight_kg)); add('load__kg' + kgKey(series.weight_kg)); }
+            if (series.reps > 0) add('set_reps__r' + Number(series.reps));
+            if (series.rest_seconds > 0) add('rest_start__s' + Number(series.rest_seconds));
           });
-          if (movement.supersetRestSeconds) ids.push('rest_start__s' + movement.supersetRestSeconds);
+          if (movement.supersetRestSeconds) add('rest_start__s' + movement.supersetRestSeconds);
           // Top set / AMRAP: o roteiro inteiro da contagem + o "fechou em N" de cada rep.
           movement.series.forEach(function (series, index) {
             var plan = countPlan(manifest, { movement: movement, series: series, setNumber: index + 1 });
             if (!plan) return;
             counts = true;
-            plan.reps.forEach(function (rep) { ids.push(rep.id, 'count_stop__r' + rep.n); });
+            plan.reps.forEach(function (rep) { add(rep.id); add('count_stop__r' + rep.n); });
           });
         });
         if (!counts) ids = ids.filter(function (id) { return id.indexOf('count_') !== 0; });
@@ -391,8 +418,7 @@
       test: function () {
         var wasOn = read(STORAGE_KEY);
         write(STORAGE_KEY, 'on');
-        var done = say(['set_top__kg82_5'].filter(function (id) { return has(manifest, id); })
-          .concat(pick(manifest, 'set_logged', used)));
+        var done = say([pickValue(manifest, 'set_top__kg82_5', used), pick(manifest, 'set_logged', used)]);
         write(STORAGE_KEY, wasOn || 'off');
         return done;
       },
@@ -419,7 +445,7 @@
         var done = counting ? counting.done : 0;
         if (done > 0 && now() - counting.doneAt < STOP_GRACE_MS) done -= 1;
         if (!stopCount()) return 0;
-        if (done > 0) sound([clip('count_stop__r' + done)]);
+        if (done > 0) sound([clip(pickValue(manifest, 'count_stop__r' + done, used))]);
         return done;
       },
       countCancel: function () { stopCount(); },
@@ -444,7 +470,7 @@
           if (detail.superset) ids.push(pick(manifest, 'superset_next', used));
           return say(ids.concat(announcement(next, changed && !detail.superset)));
         }
-        if (has(manifest, 'rest_start__s' + rest)) ids.push('rest_start__s' + rest);
+        if (hasValue(manifest, 'rest_start__s' + rest)) ids.push(pickValue(manifest, 'rest_start__s' + rest, used));
         if (rest * 1000 < SHORT_REST_MS) return say(ids.concat(announcement(next, changed)));
         pending = { next: next, changed: changed };
         return say(ids);

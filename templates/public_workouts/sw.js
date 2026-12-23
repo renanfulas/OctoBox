@@ -4,7 +4,7 @@ const OFFLINE_URL = '{{ offline_url }}';
 const APP_SCOPE = '{{ app_scope }}';
 // Pacote vigente do coach de voz (guided-voice.js). Pacotes antigos saem no activate.
 const COACH_CACHE_PREFIX = 'curva-coach-audio-';
-const COACH_PACK = 'v3';
+const COACH_PACK = 'v4';
 const ALLOWLIST = [
 {% for slug in plan_slugs %}  '/renan/{{ slug }}/manifest.webmanifest',
 {% endfor %}  OFFLINE_URL,
