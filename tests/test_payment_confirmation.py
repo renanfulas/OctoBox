@@ -1,20 +1,15 @@
 """
-ARQUIVO: testes da confirmacao ao aluno na baixa do pagamento (T5).
+ARQUIVO: testes do outbox de confirmacao financeira e do sender legado.
 
 POR QUE EXISTE:
-- Garante que a baixa do pagamento dispara a confirmacao (e-mail real + WhatsApp
-  como fundacao) sem nunca falhar o webhook, e que a segunda passagem do mesmo
-  evento (already_paid) nao reconfirma.
-- Garante tambem que a confirmacao NAO trava a resposta do webhook: o envio
-  (SMTP/HTTP) roda em thread separada (run_in_background), entao os testes
-  que verificam a chamada precisam esperar essa thread antes de assertar —
-  mesmo padrao ja usado em tests/test_background_jobs_schema.py.
+- Garante que a baixa cria uma intenção durável por canal/destinatário na mesma
+  transação e que eventos repetidos não duplicam as intenções.
+- Garante que o webhook não executa rede e que o sender legado permanece
+  isolado dos eventos já cobertos pelo outbox.
 """
 
 from __future__ import annotations
 
-import threading
-import time
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -22,7 +17,8 @@ import pytest
 from django.test import TestCase, override_settings
 from django_tenants.utils import schema_context
 
-from finance.models import PaymentStatus
+from finance.models import PaymentNotificationDelivery, PaymentNotificationDeliveryStatus, PaymentStatus
+from finance.notification_outbox import run_due_payment_notification_deliveries
 from finance.payment_notifications import notify_payment_confirmed
 from integrations.stripe.models import PaymentWebhookEvent
 from integrations.stripe.router import route_payment_webhook_event
@@ -66,16 +62,6 @@ def _create_push_subscription(*, student, box_root_slug=TENANT_SCHEMA, provider_
             'keys': {'p256dh': 'fake-p256dh', 'auth': 'fake-auth'},
         },
     )
-
-
-def _route_and_join_background_threads(event, *, timeout=5.0):
-    """route_payment_webhook_event despacha a confirmacao em thread daemon
-    (run_in_background); sem juntar essa thread aqui, asserts logo em seguida
-    correm risco de rodar antes dela terminar (flake, nao bug de produto)."""
-    before = set(threading.enumerate())
-    route_payment_webhook_event(event)
-    for spawned in set(threading.enumerate()) - before:
-        spawned.join(timeout=timeout)
 
 
 class PaymentConfirmationServiceTests(TestCase):
@@ -191,57 +177,56 @@ class PaymentConfirmationOnReconcileTests(TestCase):
         )
 
     @patch('finance.payment_notifications.notify_payment_confirmed')
-    def test_reconcile_triggers_confirmation(self, notify_mock):
+    def test_reconcile_persists_one_delivery_per_channel_destination(self, legacy_dispatch_mock):
         pid, cents = self._make_tenant_payment()
 
-        _route_and_join_background_threads(
-            self._event(event_id='evt_confirm', payment_id=pid, amount_cents=cents)
-        )
+        route_payment_webhook_event(self._event(event_id='evt_confirm', payment_id=pid, amount_cents=cents))
 
-        notify_mock.assert_called_once()
+        with schema_context(TENANT_SCHEMA):
+            deliveries = list(PaymentNotificationDelivery.objects.filter(payment_id=pid).order_by('channel'))
+        self.assertEqual(len(deliveries), 3)
+        self.assertEqual(
+            {delivery.channel: delivery.status for delivery in deliveries},
+            {
+                'email': PaymentNotificationDeliveryStatus.PENDING,
+                'push': PaymentNotificationDeliveryStatus.SKIPPED,
+                'whatsapp': PaymentNotificationDeliveryStatus.SKIPPED,
+            },
+        )
+        self.assertEqual(len({delivery.logical_event_key for delivery in deliveries}), 1)
+        legacy_dispatch_mock.assert_not_called()
 
     @patch('finance.payment_notifications.notify_payment_confirmed')
-    def test_already_paid_does_not_reconfirm(self, notify_mock):
+    def test_replay_does_not_duplicate_persisted_delivery_intents(self, legacy_dispatch_mock):
         pid, cents = self._make_tenant_payment()
 
         route_payment_webhook_event(self._event(event_id='evt_c1', payment_id=pid, amount_cents=cents))
-        notify_mock.reset_mock()
         route_payment_webhook_event(self._event(event_id='evt_c2', payment_id=pid, amount_cents=cents))
 
-        notify_mock.assert_not_called()
+        with schema_context(TENANT_SCHEMA):
+            self.assertEqual(PaymentNotificationDelivery.objects.filter(payment_id=pid).count(), 3)
+        legacy_dispatch_mock.assert_not_called()
 
     @patch('finance.payment_notifications.notify_payment_confirmed')
-    def test_confirmation_does_not_block_webhook_response(self, notify_mock):
-        """A confirmacao roda em thread separada — route_payment_webhook_event
-        precisa retornar mesmo que o envio da notificacao esteja lento/travado.
-
-        Sem isso, um provedor de e-mail lento prenderia a worker do gunicorn
-        que atende ESTE endpoint para TODOS os boxes (webhook e compartilhado).
-        """
-        release_notify = threading.Event()
-
-        def _slow_notify(payment):
-            release_notify.wait(timeout=5.0)
-            return {'email': 'sent', 'whatsapp': 'skipped'}
-
-        notify_mock.side_effect = _slow_notify
-
+    def test_webhook_persists_intents_without_calling_legacy_network_dispatcher(self, legacy_dispatch_mock):
         pid, cents = self._make_tenant_payment()
         event = self._event(event_id='evt_slow_confirm', payment_id=pid, amount_cents=cents)
 
-        started_at = time.monotonic()
         route_payment_webhook_event(event)
-        elapsed = time.monotonic() - started_at
+        legacy_dispatch_mock.assert_not_called()
+        with schema_context(TENANT_SCHEMA):
+            self.assertTrue(PaymentNotificationDelivery.objects.filter(payment_id=pid).exists())
 
-        # notify_mock ainda esta bloqueado (release_notify nao foi setado) —
-        # se route_payment_webhook_event tivesse retornado tao rapido por
-        # OUTRO motivo (ex.: nao ter chamado a confirmacao), isso nao provaria
-        # nada; garantimos que a chamada de fato aconteceu.
-        self.assertLess(elapsed, 1.0, 'webhook esperou a notificacao terminar — voltou a ser sincrono')
+    @patch('shared_support.background_jobs.run_in_background')
+    def test_on_commit_wakeup_uses_scanner_as_best_effort_fast_path(self, background_mock):
+        pid, cents = self._make_tenant_payment()
 
-        release_notify.set()
-        for _ in range(50):
-            if notify_mock.called:
-                break
-            time.sleep(0.05)
-        notify_mock.assert_called_once()
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            route_payment_webhook_event(self._event(
+                event_id='evt_outbox_wakeup',
+                payment_id=pid,
+                amount_cents=cents,
+            ))
+
+        self.assertEqual(len(callbacks), 1)
+        background_mock.assert_called_once_with(run_due_payment_notification_deliveries, limit=25)

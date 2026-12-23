@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import re
 import math
+import logging
 
 from .warmup_ramp import stage_ramp_factors, stage_ramp_kg
 from .guided_prescription import expand_guided_prescription
 from .phase_prescription import apply_phase_to_series, reference_phase, week_reps_override
 from .rest_policy import phase_midpoint_percent, rest_seconds_for
+
+logger = logging.getLogger(__name__)
 
 _SET_PREFIX = re.compile(r'^\s*\d+(?:\s*[-–]\s*\d+)?\s*[x×]', re.I)
 _SET_RANGE = re.compile(r'^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*[x×]', re.I)
@@ -219,12 +222,17 @@ def build_guided_series(movement: dict, top_weight_kg=None, one_rep_max_kg=None,
     Com `payload` (periodização canônica), séries/reps/RIR de trabalho são
     ajustados à fase da semana — ver `phase_prescription.py`."""
     guided = (movement or {}).get('guided_prescription')
+    series = None
     if guided is not None:
-        series = expand_guided_prescription(
-            guided, top_weight_kg=top_weight_kg, one_rep_max_kg=one_rep_max_kg,
-            phase_profile=phase_profile,
-        )
-    else:
+        try:
+            series = expand_guided_prescription(
+                guided, top_weight_kg=top_weight_kg, one_rep_max_kg=one_rep_max_kg,
+                phase_profile=phase_profile,
+            )
+        except ValueError as exc:
+            logger.error('Prescricao guiada invalida para movimento %s: %s',
+                         (movement or {}).get('movement_slug'), exc)
+    if series is None:
         series = build_legacy_series(
             movement, top_weight_kg, one_rep_max_kg=one_rep_max_kg,
             phase_profile=phase_profile,

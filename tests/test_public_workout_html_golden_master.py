@@ -55,6 +55,7 @@ from public_workouts.models import (
     PublicWorkoutTier,
 )
 from public_workouts.services import correct_load, publish_program, record_load
+from public_workouts.testing import sign_in_public_workout_account
 from public_workouts.training_sessions import day_plan, record_set, start_session
 
 
@@ -267,7 +268,6 @@ def normalize_html(html: str, *, csrf_token: str | None = None) -> str:
 
 @override_settings(
     STATIC_ASSET_VERSION='golden',
-    PUBLIC_WORKOUT_LEGACY_TEMPLATE_SLUGS=frozenset(),
     STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY='golden-vapid-public-key',
     STUDENT_WEB_PUSH_VAPID_PRIVATE_KEY='golden-vapid-private-key',
     STUDENT_WEB_PUSH_VAPID_CLAIMS_SUBJECT='mailto:golden@example.test',
@@ -277,6 +277,8 @@ class CurvaWorkoutGoldenMasterTests(TestCase):
     maxDiff = None
 
     def _get_page(self, slug):
+        # Mesmo caminho do aluno real: sessao de login verificada do dono.
+        sign_in_public_workout_account(self.client, PublicWorkoutSubscription.objects.get(plan_slug=slug).account)
         response = self.client.get(f'/renan/{slug}')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Cache-Control'], 'private, no-store')

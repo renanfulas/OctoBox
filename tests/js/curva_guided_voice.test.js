@@ -170,7 +170,7 @@ function countFixture() {
     wait: (ms) => { clock += ms; return ms >= 300 ? new Promise((resolve) => setImmediate(resolve)) : Promise.resolve(); },
     now: () => clock,
   });
-  return { voice, played, ids: () => played.map((p) => p.id) };
+  return { voice, played, ids: () => played.map((p) => p.id), advance: (ms) => { clock += ms; } };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -237,10 +237,11 @@ test('contar comigo na top set: preparo, 3-2-1, contagem no ritmo e fechamento; 
 });
 
 test('"Parei" na AMRAP para a contagem, devolve as reps contadas e fala o fechamento', async () => {
-  const { voice, ids } = countFixture();
+  const { voice, ids, advance } = countFixture();
   let stopped = null;
   const running = voice.countStart(step({ stage: 'max', reps: 8 }), {
-    onRep: (n) => { if (n === 12) stopped = voice.countStop(); },
+    // Fez a 12ª e tocou 3 s depois do "doze" (fora da janela de tolerância).
+    onRep: (n) => { if (n === 12) { advance(3000); stopped = voice.countStop(); } },
   });
   await running;
   await settle();
@@ -248,6 +249,47 @@ test('"Parei" na AMRAP para a contagem, devolve as reps contadas e fala o fecham
   // "Parei" corta a fala em andamento (o incentivo da 12) e vai direto ao fechamento.
   assert.deepEqual(ids().slice(-3), ['count_beyond__r10_v1', 'count_beyond__r11_v2', 'count_stop__r12']);
   assert.equal(voice.counting(), false);
+});
+
+test('"Parei" logo depois da rep anunciada não conta essa rep (o aluno parou na anterior)', async () => {
+  const { voice, ids, advance } = countFixture();
+  let stopped = null;
+  const running = voice.countStart(step({ stage: 'max', reps: 8 }), {
+    // Parou na 11ª: larga a barra, a voz já diz "doze", e ele toca 2 s depois.
+    onRep: (n) => { if (n === 12) { advance(2000); stopped = voice.countStop(); } },
+  });
+  await running;
+  await settle();
+  assert.equal(stopped, 11);
+  assert.equal(ids().at(-1), 'count_stop__r11');
+});
+
+test('"Parei" logo depois da 1ª rep devolve zero e não fala fechamento', async () => {
+  const { voice, ids } = countFixture();
+  let stopped = null;
+  await voice.countStart(step({ stage: 'max', reps: 8 }), { onRep: (n) => { if (n === 1) stopped = voice.countStop(); } });
+  await settle();
+  assert.equal(stopped, 0);
+  assert.ok(!ids().some((id) => id.startsWith('count_stop__')));
+});
+
+test('volta do segundo plano: reps vencidas atualizam a tela sem rajada de voz', async () => {
+  const { voice, ids, advance } = countFixture();
+  const reps = [];
+  await voice.countStart(step({ stage: 'top', reps: 8 }), {
+    onRep: (n) => {
+      reps.push(n);
+      // Na 2ª rep o aluno abre o Spotify: os timers do app congelam por 10 s.
+      if (n === 2) advance(10000);
+    },
+  });
+  await settle();
+  // A tela passa por todas; a voz cala a 3ª e a 4ª (vencidas) e retoma na 5ª.
+  assert.deepEqual(reps, [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.ok(!ids().includes('count__r3_v3'));
+  assert.ok(!ids().includes('count_half__r4'));
+  assert.deepEqual(ids().slice(ids().indexOf('count__r2_v2')),
+    ['count__r2_v2', 'count__r5_v4', 'count_left2__r6', 'count_left1__r7', 'count_push__v1', 'count_last__r8', 'count_done_top__v1']);
 });
 
 test('registrar a série no meio da contagem cala a contagem', async () => {
@@ -352,7 +394,7 @@ function v4Fixture() {
     wait: (ms) => { clock += ms; return ms >= 300 ? new Promise((resolve) => setImmediate(resolve)) : Promise.resolve(); },
     now: () => clock,
   });
-  return { voice, played };
+  return { voice, played, advance: (ms) => { clock += ms; } };
 }
 
 test('v4: carga, top set e reps revezam pelo texto, não pelo número', () => {
@@ -374,7 +416,7 @@ test('v4: o "Descansa" troca de texto a cada série, mesmo com descansos diferen
 });
 
 test('v4: a contagem sorteia o texto da última rep e do fechamento na hora de tocar', async () => {
-  const { voice, played } = v4Fixture();
+  const { voice, played, advance } = v4Fixture();
   const top = step({ stage: 'top', reps: 3 });
   assert.equal(Voice.countPlan(v4Manifest, top).reps[2].id, 'count_last__r3', 'o roteiro guarda o id base');
   await voice.countStart(top, {});
@@ -384,7 +426,7 @@ test('v4: a contagem sorteia o texto da última rep e do fechamento na hora de t
   assert.deepEqual(played.filter((id) => id.startsWith('count_last')), ['count_last__r3_v1', 'count_last__r3_v2']);
 
   let stopped = null;
-  await voice.countStart(step({ stage: 'max', reps: 8 }), { onRep: (n) => { if (n === 4) stopped = voice.countStop(); } });
+  await voice.countStart(step({ stage: 'max', reps: 8 }), { onRep: (n) => { if (n === 4) { advance(3000); stopped = voice.countStop(); } } });
   await settle();
   assert.equal(stopped, 4);
   assert.equal(played.at(-1), 'count_stop__r4_v1');

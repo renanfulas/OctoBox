@@ -16,9 +16,9 @@ POR QUE EXISTE:
 
 USO:
     python manage.py seed_legacy_workout_accounts --dry-run \
-        --account bruno:brunofulas@hotmail.com --account juliana:julianaalves_o@hotmail.com
+        --account bruno:aluno1@example.com --account juliana:aluno2@example.com
     python manage.py seed_legacy_workout_accounts \
-        --account bruno:brunofulas@hotmail.com
+        --account bruno:aluno1@example.com
 
 PONTOS CRÍTICOS:
 - Idempotente: `get_or_create` por email (conta) e por account+plan_slug
@@ -33,7 +33,8 @@ from __future__ import annotations
 
 from django.core.management.base import BaseCommand, CommandError
 
-from public_workouts.models import PublicWorkoutAccount, PublicWorkoutSubscription
+from public_workouts.account_email_lookup import get_or_create_public_workout_account
+from public_workouts.models import PublicWorkoutSubscription
 
 
 class Command(BaseCommand):
@@ -45,7 +46,7 @@ class Command(BaseCommand):
             action='append',
             default=[],
             dest='accounts',
-            help='Par slug:email, repetir uma vez por cliente. Ex.: --account bruno:brunofulas@hotmail.com',
+            help='Par slug:email, repetir uma vez por cliente. Ex.: --account bruno:aluno1@example.com',
         )
         parser.add_argument('--dry-run', action='store_true')
 
@@ -69,7 +70,7 @@ class Command(BaseCommand):
                 self.stdout.write(f'[dry-run] criaria/confirmaria conta <-> {slug}')
                 continue
 
-            account, account_created = PublicWorkoutAccount.objects.get_or_create(email=email)
+            account, account_created = get_or_create_public_workout_account(email=email)
             subscription, sub_created = PublicWorkoutSubscription.objects.get_or_create(
                 account=account,
                 defaults={'plan_slug': slug},

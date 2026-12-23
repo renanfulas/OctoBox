@@ -30,11 +30,24 @@ class CoachVoiceLauncherTest(TestCase):
 
         platform_cache.clear()
         publish_program(slug='bruno', payload=build_example_payload())
-        account, _ = _student()
+        account, _ = _student(device=None)
         token = PublicWorkoutLoginToken.objects.create(account=account, expires_at=timezone.now() + timedelta(minutes=15))
         self.client.post(reverse('public-workout-login'), {
             'action': 'entrar_link', 'token': str(token.token), 'next': '/renan/bruno',
         })
+
+    @override_settings(CURVA_COACH_VOICE_ENABLED=False, CURVA_COACH_VOICE_PLANS=['bruno'])
+    def test_beta_list_turns_the_voice_on_only_for_the_listed_plan(self):
+        page = self.client.get('/renan/bruno')
+        self.assertContains(page, 'data-coach-voice-toggle')
+        self.assertContains(page, 'guided-voice.js')
+
+    @override_settings(CURVA_COACH_VOICE_ENABLED=False, CURVA_COACH_VOICE_PLANS=['andressa-cristina'])
+    def test_beta_list_leaves_other_plans_without_the_voice(self):
+        page = self.client.get('/renan/bruno')
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'data-coach-voice')
+        self.assertNotContains(page, 'guided-voice.js')
 
     @override_settings(CURVA_COACH_VOICE_ENABLED=False)
     def test_off_by_default_the_page_has_no_trace_of_the_voice(self):

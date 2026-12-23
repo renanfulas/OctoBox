@@ -11,7 +11,12 @@
  * Exceção: top set e AMRAP, quando o aluno toca "Contar comigo". O celular não
  * vê a repetição, então a voz DITA o ritmo (REP_MS por rep, mais lento perto
  * da falha) e o aluno acompanha: número no alto da subida, dica na descida.
- * "Parei" encerra e devolve quantas repetições foram contadas.
+ * "Parei" encerra e devolve quantas repetições foram contadas, menos a rep
+ * anunciada há menos de STOP_GRACE_MS (o aluno larga a barra antes de tocar).
+ *
+ * Fala atrasada não toca: com o app em segundo plano o navegador congela os
+ * timers, e na volta as reps vencidas sairiam em rajada. O número na tela
+ * segue o relógio; a voz retoma na próxima rep no horário.
  *
  * No iPhone o PWA não consegue abaixar nem pausar-e-retomar o Spotify (spike
  * de 2026-11-12): a voz toca por cima, em audioSession 'ambient', e o pacote
@@ -104,6 +109,12 @@
   /* ---------- contagem intra-série (puro) ---------- */
   var COUNT_MAX = 30;
   var REP_MS = 3000;
+  // "Parei" até 2,5 s depois de uma rep anunciada não conta essa rep: quem parou
+  // na 11ª ainda está largando a barra quando a voz diz "doze".
+  var STOP_GRACE_MS = 2500;
+  // Evento da contagem que acorda mais atrasado que isso (app em segundo plano,
+  // tela bloqueada) atualiza a tela mas não fala.
+  var LATE_MS = 1000;
 
   function countTarget(series) {
     var target = Number(series.reps_max || series.reps);
@@ -318,32 +329,35 @@
           if (!live()) throw STOPPED;
           return wait(Math.max(0, when - now())).then(function () {
             if (!live()) throw STOPPED;
-            action();
+            action(now() - when > LATE_MS, when);
           });
         };
       };
+      // Som com hora marcada: atrasado, fica calado.
+      var cue = function (late, urls) { if (!late) sound(urls); };
       var setup = pick(manifest, plan.mode === 'top' ? 'count_setup_top' : 'count_setup_max', used);
       return say([setup]).then(function () {
         if (!live()) throw STOPPED;
         var start = now();
         var go = start + 4200;
         var events = [1200, 2200, 3200].map(function (ms) {
-          return { t: start + ms, run: function () { sound([asset('tick')]); } };
+          return { t: start + ms, run: function (late) { cue(late, [asset('tick')]); } };
         });
-        events.push({ t: go, run: function () { sound([asset('go'), clip(pick(manifest, 'count_go', used))]); } });
+        events.push({ t: go, run: function (late) { cue(late, [asset('go'), clip(pick(manifest, 'count_go', used))]); } });
         plan.reps.forEach(function (rep) {
           if (rep.pushMs != null) {
-            events.push({ t: go + rep.pushMs, run: function () { sound([clip(pick(manifest, 'count_push', used))]); } });
+            events.push({ t: go + rep.pushMs, run: function (late) { cue(late, [clip(pick(manifest, 'count_push', used))]); } });
           }
-          events.push({ t: go + rep.endMs - 100, run: function () {
+          events.push({ t: go + rep.endMs - 100, run: function (late, when) {
             counting.done = rep.n;
-            sound([clip(pickValue(manifest, rep.id, used))]);
+            counting.doneAt = when;
+            cue(late, [clip(pickValue(manifest, rep.id, used))]);
             if (hooks.onRep) hooks.onRep(rep.n);
           } });
         });
         if (plan.mode === 'top') {
           var end = go + plan.reps[plan.reps.length - 1].endMs;
-          events.push({ t: end + 2000, run: function () { sound([clip(pick(manifest, 'count_done_top', used))]); } });
+          events.push({ t: end + 2000, run: function (late) { cue(late, [clip(pick(manifest, 'count_done_top', used))]); } });
         }
         events.sort(function (a, b) { return a.t - b.t; });
         return events.reduce(function (chain, event) { return chain.then(at(event.t, event.run)); }, Promise.resolve());
@@ -422,12 +436,14 @@
         flush();
         pending = null;
         var token = {};
-        counting = { token: token, done: 0 };
+        counting = { token: token, done: 0, doneAt: 0 };
         return runCount(plan, token, hooks || {}).catch(function () { /* voz é conforto */ });
       },
-      // "Parei": para a contagem e devolve quantas repetições a voz contou.
+      // "Parei": para a contagem e devolve quantas repetições o aluno fez — a
+      // voz contou `done`, mas a anunciada há menos de STOP_GRACE_MS não vale.
       countStop: function () {
         var done = counting ? counting.done : 0;
+        if (done > 0 && now() - counting.doneAt < STOP_GRACE_MS) done -= 1;
         if (!stopCount()) return 0;
         if (done > 0) sound([clip(pickValue(manifest, 'count_stop__r' + done, used))]);
         return done;
@@ -486,8 +502,92 @@
     };
   }
 
+  // Liga o coach à tela do treino guiado (workout-guided.js): toggle do lançador,
+  // "Contar comigo" no foco e pré-cache das falas. `host` diz qual é a série atual;
+  // sem pacote publicado (data-coach-voice-manifest) tudo vira no-op.
+  function attach(root, dialog, host) {
+    var voice = root.dataset.coachVoiceManifest ? create({
+      manifestUrl: root.dataset.coachVoiceManifest, baseUrl: root.dataset.coachVoiceBase,
+    }) : null;
+    var countBox = voice ? dialog.querySelector('[data-guided-count]') : null;
+    var countKey = null;
+    function call(method) {
+      if (!voice) return;
+      var args = Array.prototype.slice.call(arguments, 1);
+      try { voice[method].apply(voice, args); } catch (_) { /* voz é conforto: nunca trava o treino */ }
+    }
+    function paint() {
+      if (!countBox) return;
+      var counting = voice.counting();
+      var step = host.step();
+      // Saiu da série que estava contando (registrou, pulou, minimizou): a voz para.
+      if (counting && (!host.inExercise() || !step || countKey !== host.key(step))) {
+        voice.countCancel();
+        counting = false;
+      }
+      countBox.hidden = !(host.inExercise() && !!step && (counting || voice.countable(step)));
+      countBox.querySelector('[data-guided-count-start]').hidden = counting;
+      countBox.querySelector('[data-guided-count-live]').hidden = !counting;
+    }
+    var box = voice ? root.querySelector('[data-coach-voice]') : null;
+    if (box) {
+      var toggle = box.querySelector('[data-coach-voice-toggle]');
+      var help = box.querySelector('[data-coach-voice-help]');
+      voice.load().then(function (manifest) {
+        if (!manifest) return; // pacote fora do ar: o lançador segue sem a opção
+        box.hidden = false;
+        toggle.checked = voice.enabled();
+        help.hidden = !toggle.checked;
+      });
+      toggle.addEventListener('change', function () {
+        voice.setEnabled(toggle.checked);
+        help.hidden = !toggle.checked;
+        if (toggle.checked) voice.unlock();
+      });
+      box.querySelector('[data-coach-voice-test]').addEventListener('click', function () {
+        voice.unlock();
+        voice.test();
+      });
+    }
+    if (countBox) {
+      var value = countBox.querySelector('[data-guided-count-value]');
+      var unit = countBox.querySelector('[data-guided-count-unit]');
+      var live = countBox.querySelector('[data-guided-count-live]');
+      var show = function (n) { value.textContent = String(n); if (unit) unit.textContent = host.repWord(n); };
+      countBox.querySelector('[data-guided-count-start]').addEventListener('click', function () {
+        var step = host.step();
+        if (!step) return;
+        voice.unlock();
+        var setKey = countKey = host.key(step);
+        show(0);
+        voice.countStart(step, {
+          onRep: show,
+          onDone: function (n) { host.fillReps(setKey, n); paint(); },
+        });
+        paint();
+        countBox.querySelector('[data-guided-count-stop]').focus({ preventScroll: true });
+      });
+      // Durante a contagem a tela inteira é o "Parei": o aluno acabou de largar a
+      // barra e não vai mirar num botão. O botão continua lá para teclado/leitor.
+      live.addEventListener('click', function () {
+        if (!voice.counting()) return;
+        host.fillReps(countKey, voice.countStop());
+        paint();
+      });
+    }
+    // As falas deste treino passam pelo service worker, que as guarda para o
+    // modo offline (cache curva-coach-audio-*). Uma por vez: rede de academia.
+    function precache(preview) {
+      if (!voice || !voice.enabled() || !window.fetch) return;
+      voice.urlsFor(preview).reduce(function (chain, url) {
+        return chain.then(function () { return fetch(url, { credentials: 'same-origin' }).catch(function () {}); });
+      }, Promise.resolve());
+    }
+    return { call: call, paint: paint, precache: precache };
+  }
+
   window.CurvaGuidedVoice = {
-    create: create, setPhrases: setPhrases, kgKey: kgKey, countPlan: countPlan, countMode: countMode,
-    ANNOUNCE_AT_MS: ANNOUNCE_AT_MS, STORAGE_KEY: STORAGE_KEY,
+    create: create, attach: attach, setPhrases: setPhrases, kgKey: kgKey, countPlan: countPlan, countMode: countMode,
+    ANNOUNCE_AT_MS: ANNOUNCE_AT_MS, STORAGE_KEY: STORAGE_KEY, STOP_GRACE_MS: STOP_GRACE_MS, LATE_MS: LATE_MS,
   };
 }());

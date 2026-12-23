@@ -186,7 +186,7 @@ prescrição do aluno (~10–30 arquivos, < 3 MB).
 | 3. QA automático | transcrição + regeração | ✅ 2026-11-16 (`--qa`, pacote v3) |
 | 4b. Contagem intra-série | "Contar comigo" / "Parei" na top set e AMRAP + 408 falas | ✅ 2026-11-16 atrás da mesma flag · ⏳ teste no iPhone |
 | 4c. Menos repetição | Contagem na voz História + 2–3 textos nas falas com número (pacote v4) | ⏳ 2026-12-04 gerando · escuta do Renan antes de publicar |
-| 4. Player no guiado | `guided-voice.js` + toggle e regra de volume no lançador + cache offline no SW + testes | ✅ 2026-11-15 atrás de `CURVA_COACH_VOICE_ENABLED` (desligado) · ⏳ teste no iPhone |
+| 4. Player no guiado | `guided-voice.js` + toggle e regra de volume no lançador + cache offline no SW + testes | ✅ 2026-11-15 atrás de `CURVA_COACH_VOICE_ENABLED` (desligado) · 2026-11-16 beta por aluno em `CURVA_COACH_VOICE_PLANS` (slugs, ex.: `andressa-cristina`) · ⏳ teste no iPhone |
 | 5. Piloto | 3–5 alunos | a fazer |
 | 6. App nativo | Capacitor: pausar/voltar ou abaixar o Spotify + tela bloqueada | depois do piloto |
 

@@ -5,7 +5,7 @@ class Migration(migrations.Migration):
     """F2 offline-first: autoavaliação enviada pela fila offline não duplica."""
 
     dependencies = [
-        ('public_workouts', '0048_program_open'),
+        ('public_workouts', '0049_commerce_email_lookup_indexes'),
     ]
 
     operations = [
