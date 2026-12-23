@@ -49,6 +49,29 @@ impedindo deploy e rollback concorrentes.
 Em emergência, rollback é uma ação separada e segue o procedimento autorizado em
 [rollback.md](rollback.md); ele não publica código novo nem reverte migrations.
 
+## Arquivos em Git LFS (áudio do coach)
+
+**Passo manual, uma vez por servidor, antes de publicar uma release com áudio
+em LFS:**
+
+```bash
+sudo apt-get install -y git-lfs
+sudo -u octobox git -C /srv/octobox/app lfs version
+```
+
+Não é preciso rodar `git lfs install`: o script passa os filtros na própria
+linha de comando. Servidor novo já recebe o pacote pelo
+`bootstrap_hostgator_octobox.sh`.
+
+Quando o SHA alvo tem ponteiros LFS em `static/`, o deploy baixa os objetos
+antes de criar a release. Sem `git-lfs`, ou se o download falhar (rede, cota),
+ele para sem criar nada e o mesmo SHA pode ser repetido; a release no ar não
+muda. Depois do checkout, qualquer ponteiro que sobrar também aborta, antes do
+`collectstatic`. Sem arquivos LFS no SHA, o `git-lfs` não é exigido.
+
+Os objetos ficam guardados em `/srv/octobox/app/.git/lfs`, então só áudio novo
+consome a cota de banda LFS do GitHub.
+
 ## Instalação/migração inicial do layout
 
 Antes do primeiro uso, o provisionamento precisa manter `/srv/octobox/app` como

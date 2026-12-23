@@ -4,10 +4,10 @@ djangorestframework==3.18.3
 dj-database-url==3.1.2
 gunicorn==26.2.0
 psycopg[binary]==3.2.13
-psycopg2-binary==2.9.10
+psycopg2-binary==2.9.13
 reportlab==4.4.1
 openpyxl==3.1.5
-chardet<6
+chardet<8
 whitenoise==6.9.0
 django-redis==7.0.0
 sentry-sdk==2.12.0
@@ -18,5 +18,5 @@ cryptography==50.0.0
 # Security floor for transitive environment dependencies flagged by Safety.
 pillow==13.0.0
 requests==2.34.2
-pywebpush==2.4.0
+pywebpush==2.5.0
 rapidfuzz==3.14.7
