@@ -85,25 +85,32 @@ def test_queue_census_reads_only_aggregates_from_public_without_leaking_payload(
             last_error_message=secret_marker,
         )
 
-    output = StringIO()
-    call_command(
-        "report_legacy_whatsapp_queue",
-        schema="public",
-        stdout=output,
-        no_color=True,
-    )
-    report = json.loads(output.getvalue())
+    # Teste transacional commita de verdade: o evento pendente ficava no schema
+    # public e era contado pelo snapshot do dashboard quando a ordem aleatoria
+    # punha aquele teste depois deste.
+    try:
+        output = StringIO()
+        call_command(
+            "report_legacy_whatsapp_queue",
+            schema="public",
+            stdout=output,
+            no_color=True,
+        )
+        report = json.loads(output.getvalue())
 
-    assert report["schema"] == "public"
-    # The shared public schema can contain legacy rows from other tests. This
-    # command is a census, so assert the canary contributes to its aggregates
-    # without assuming the rest of the public inbox is empty.
-    assert report["rows"] >= 1
-    assert report["provider_counts"]["other"] >= 1
-    assert report["pending_retry_counts"]["due"] >= 1
-    assert report["attempt_buckets"]["5_plus"] >= 1
-    assert secret_marker not in output.getvalue()
-    with schema_context("public"):
-        event.refresh_from_db()
-        assert event.payload == {"phone": secret_marker}
-        assert event.last_error_message == secret_marker
+        assert report["schema"] == "public"
+        # The shared public schema can contain legacy rows from other tests. This
+        # command is a census, so assert the canary contributes to its aggregates
+        # without assuming the rest of the public inbox is empty.
+        assert report["rows"] >= 1
+        assert report["provider_counts"]["other"] >= 1
+        assert report["pending_retry_counts"]["due"] >= 1
+        assert report["attempt_buckets"]["5_plus"] >= 1
+        assert secret_marker not in output.getvalue()
+        with schema_context("public"):
+            event.refresh_from_db()
+            assert event.payload == {"phone": secret_marker}
+            assert event.last_error_message == secret_marker
+    finally:
+        with schema_context("public"):
+            WebhookEvent.objects.filter(pk=event.pk).delete()
