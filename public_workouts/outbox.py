@@ -22,6 +22,7 @@ TOPIC_CLIENT_SUBSCRIPTION_CANCELED = 'client_subscription_canceled'
 TOPIC_TRAINING_COMPLETED = 'training_completed'
 TOPIC_PUSH_WELCOME = 'push_welcome'
 TOPIC_PROGRAM_PUSH_READY = 'program_push_ready'
+TOPIC_STAFF_TRAINING_COMPLETED = 'staff_training_completed'
 MAX_ATTEMPTS = 5
 PROCESSING_LEASE_MINUTES = 10
 logger = logging.getLogger(__name__)
@@ -41,14 +42,38 @@ def enqueue_outbox(*, topic: str, aggregate_type: str, aggregate_id, version: in
 
 
 def _dispatch(message) -> bool:
-    if message.topic in (TOPIC_TRAINING_COMPLETED, TOPIC_PUSH_WELCOME, TOPIC_PROGRAM_PUSH_READY):
-        from .push import configured, notify_account, send
+    if message.topic in (
+        TOPIC_TRAINING_COMPLETED, TOPIC_PUSH_WELCOME, TOPIC_PROGRAM_PUSH_READY, TOPIC_STAFF_TRAINING_COMPLETED,
+    ):
+        from .push import configured, notify_account, notify_staff, send
 
         if not configured():
             raise RuntimeError('push nao configurado; mensagem retida para nova tentativa')
         base_url = str(getattr(settings, 'PUBLIC_WORKOUT_PUBLIC_BASE_URL', '') or '').strip()
-        if not base_url:
+        # TOPIC_STAFF_TRAINING_COMPLETED e' alerta interno de staff (mesma
+        # tolerancia de TOPIC_STAFF_NEW_SUBSCRIPTION mais abaixo): o link e'
+        # so' um atalho pra ficha do aluno, nao o conteudo principal do push —
+        # nao deve falhar so' por faltar PUBLIC_WORKOUT_PUBLIC_BASE_URL.
+        if not base_url and message.topic != TOPIC_STAFF_TRAINING_COMPLETED:
             raise RuntimeError('PUBLIC_WORKOUT_PUBLIC_BASE_URL nao configurada')
+        if message.topic == TOPIC_STAFF_TRAINING_COMPLETED:
+            from .models import PublicWorkoutTrainingSession
+
+            session = PublicWorkoutTrainingSession.objects.select_related('account').get(pk=message.aggregate_id)
+            from student_app.views.public_workout_views import PUBLIC_WORKOUT_LIBRARY
+
+            plan = PUBLIC_WORKOUT_LIBRARY.get(session.plan_slug)
+            label = plan.short_name if plan else session.account.email
+            if session.outcome == 'partial':
+                title, body = 'Treino parcial', f'{label} encerrou o treino como parcial'
+            else:
+                title, body = 'Treino concluído', f'{label} terminou o treino'
+            link = f'{base_url.rstrip("/")}/public-workouts/alunos/{session.account_id}/' if base_url else ''
+            # Sem rastreio por destinatario, igual TOPIC_STAFF_NEW_SUBSCRIPTION:
+            # notify_staff ja devolve True quando nao ha assinatura staff ativa
+            # (nada a fazer) ou quando pelo menos um aparelho recebeu — so'
+            # falha total volta pra fila.
+            return notify_staff(title=title, body=body, url=link, tag=f'staff-workout-{session.pk}')
         if message.topic == TOPIC_TRAINING_COMPLETED:
             from .models import PublicWorkoutTrainingSession
 

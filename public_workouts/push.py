@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.utils import timezone
 
-from .models import PublicWorkoutPushSubscription
+from .models import PublicWorkoutPushSubscription, PublicWorkoutStaffPushSubscription
 
 
 # Sem timeout o requests espera para sempre: um gateway pendurado travaria a
@@ -31,7 +31,10 @@ def _allowed_hosts():
     ]
 
 
-def subscribe(*, account_id, data, user_agent=''):
+def _validate_subscription_payload(data):
+    """Valida o payload de inscricao Web Push (endpoint/host/VAPID, allowlist
+    anti-SSRF). Codigo sensivel de seguranca compartilhado entre o fluxo do
+    aluno e o do staff — nunca duplicar, so' reaproveitar."""
     if not isinstance(data, dict):
         raise ValueError('invalid-subscription')
     endpoint = str(data.get('endpoint') or '').strip()
@@ -57,6 +60,11 @@ def subscribe(*, account_id, data, user_agent=''):
         address = None
     if address is not None and not address.is_global:
         raise ValueError('invalid-subscription-endpoint')
+    return endpoint, keys
+
+
+def subscribe(*, account_id, data, user_agent=''):
+    endpoint, _keys = _validate_subscription_payload(data)
     existing = PublicWorkoutPushSubscription.objects.filter(endpoint=endpoint).first()
     if existing and existing.account_id != account_id and existing.revoked_at is None:
         raise ValueError('subscription-owned-by-another-account')
@@ -71,6 +79,26 @@ def subscribe(*, account_id, data, user_agent=''):
     row.revoked_at = None
     row.last_error = ''
     row.save(update_fields=['account', 'subscription', 'user_agent', 'revoked_at', 'last_error', 'updated_at'])
+    return row
+
+
+def subscribe_staff(*, credential_id, data, user_agent=''):
+    """Espelho de subscribe(), mas vinculado a PublicWorkoutStaffCredential."""
+    endpoint, _keys = _validate_subscription_payload(data)
+    existing = PublicWorkoutStaffPushSubscription.objects.filter(endpoint=endpoint).first()
+    if existing and existing.credential_id != credential_id and existing.revoked_at is None:
+        raise ValueError('subscription-owned-by-another-account')
+    row, _ = PublicWorkoutStaffPushSubscription.objects.get_or_create(
+        endpoint=endpoint, defaults={'credential_id': credential_id},
+    )
+    if row.credential_id != credential_id and row.revoked_at is None:
+        raise ValueError('subscription-owned-by-another-account')
+    row.credential_id = credential_id
+    row.subscription = data
+    row.user_agent = user_agent[:255]
+    row.revoked_at = None
+    row.last_error = ''
+    row.save(update_fields=['credential', 'subscription', 'user_agent', 'revoked_at', 'last_error', 'updated_at'])
     return row
 
 
@@ -126,3 +154,25 @@ def notify_account(*, account_id, title, body, url, tag):
         for row in PublicWorkoutPushSubscription.objects.filter(account_id=account_id, revoked_at__isnull=True)
     ]
     return all(results)
+
+
+def notify_staff(*, title, body, url, tag):
+    """Broadcast pra TODAS as PublicWorkoutStaffPushSubscription ativas de
+    credenciais ativas (acesso revogado nao recebe nome de aluno) — sem
+    filtro por profissional, intencional: ainda nao existe atribuicao de aluno
+    por profissional (hoje so' Renan/Giovanna).
+
+    Diferente de notify_account: aqui ha' varios destinatarios possiveis sem
+    rastreio por destinatario (Renan e Giovanna), entao sucesso parcial conta
+    como entregue (mesmo criterio de TOPIC_STAFF_NEW_SUBSCRIPTION em
+    outbox.py) — senao o aparelho que ja recebeu levaria push duplicado a
+    cada retry so' porque o outro falhou. Lista vazia (nenhuma assinatura
+    ativa) tambem nao e' falha: nada a entregar.
+    """
+    results = [
+        send(subscription=row, title=title, body=body, url=url, tag=tag)
+        for row in PublicWorkoutStaffPushSubscription.objects.filter(
+            revoked_at__isnull=True, credential__is_active=True,
+        )
+    ]
+    return (not results) or any(results)

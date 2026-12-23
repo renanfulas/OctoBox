@@ -1,10 +1,6 @@
-{% load static %}<!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Alunos — Curva</title>
-<link rel="stylesheet" href="{% static 'css/public_workouts/account.css' %}">
-<link rel="stylesheet" href="{% static 'css/public_workouts/staff_ops.css' %}">
-</head>
-<body class="curva-ops">
+{% extends 'public_workouts/coach/_base.html' %}
+{% block page_title %}Alunos — Curva{% endblock %}
+{% block body %}
 <main class="curva-ops-shell">
   <header class="curva-ops-topbar">
     <a href="{% url 'public-workout-coach-roster' %}" class="curva-ops-brand">Cur<span>va</span> · operação</a>
@@ -23,6 +19,12 @@
     <p class="curva-ops-eyebrow">{{ hero.eyebrow }}</p>
     <h1>{{ hero.title }}</h1>
     <p>{{ hero.copy }}</p>
+  </section>
+
+  <section class="curva-ops-card curva-ops-push" data-coach-push data-url="{% url 'public-workout-coach-push' %}" data-sw="{% url 'public-workout-coach-sw' %}">
+    {% csrf_token %}
+    <p class="curva-ops-meta" role="status" aria-live="polite">Avisos de treino finalizado neste aparelho.</p>
+    <button type="button" class="curva-ops-secondary-button" hidden></button>
   </section>
 
   <section class="curva-ops-stats has-five" aria-label="Resumo de risco">
@@ -125,4 +127,5 @@
 
   <p class="curva-ops-footer">Sem WhatsApp cadastrado? Preencha em <a href="{% url 'admin:public_workouts_publicworkoutaccount_changelist' %}">Contas (admin)</a>.</p>
 </main>
-</body></html>
+{% endblock %}
+{% block extra_scripts %}<script src="{% load static %}{% static 'js/public_workouts/coach-push.js' %}"></script>{% endblock %}
