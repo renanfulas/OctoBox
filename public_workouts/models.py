@@ -618,6 +618,26 @@ class PublicWorkoutPushSubscription(TimeStampedModel):
         ordering = ['-created_at']
 
 
+class PublicWorkoutStaffPushSubscription(TimeStampedModel):
+    """Inscricao Web Push do lado staff (Renan/Giovanna), espelho de
+    PublicWorkoutPushSubscription mas vinculada a PublicWorkoutStaffCredential
+    em vez de PublicWorkoutAccount. Nunca compartilha tabela com a do aluno —
+    mesmo principio de separacao de mundos de staff_auth.py."""
+
+    credential = models.ForeignKey(
+        PublicWorkoutStaffCredential, on_delete=models.CASCADE, related_name='push_subscriptions',
+    )
+    endpoint = models.URLField(max_length=2048, unique=True)
+    subscription = models.JSONField(default=dict)
+    user_agent = models.CharField(max_length=255, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_error = models.CharField(max_length=120, blank=True)
+    last_push_sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
 class PublicWorkoutRestAlertStatus(models.TextChoices):
     PENDING = 'pending', 'Agendado'
     SENDING = 'sending', 'Enviando'

@@ -216,7 +216,7 @@ class CurvaStaffLoginTests(TestCase):
         # fila de ativacao a cada 30min de inatividade durante o dia.
         self.client.post(self.login_url, {'username': 'renan', 'password': 'senha-de-teste-1'})
 
-        self.assertEqual(self.client.session.get_expiry_age(), 8 * 60 * 60)
+        self.assertEqual(self.client.session.get_expiry_age(), 30 * 24 * 60 * 60)
 
     def test_username_is_case_insensitive(self):
         response = self.client.post(

@@ -1,10 +1,6 @@
-{% load static %}<!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>{{ student_label }} — Curva</title>
-<link rel="stylesheet" href="{% static 'css/public_workouts/account.css' %}">
-<link rel="stylesheet" href="{% static 'css/public_workouts/staff_ops.css' %}">
-</head>
-<body class="curva-ops">
+{% extends 'public_workouts/coach/_base.html' %}
+{% block page_title %}{{ student_label }} — Curva{% endblock %}
+{% block body %}
 <main class="curva-ops-shell">
   <header class="curva-ops-topbar">
     <a href="{% url 'public-workout-coach-roster' %}" class="curva-ops-brand">Cur<span>va</span> · operação</a>
@@ -120,4 +116,4 @@
     {% if subscription %}{% if plan_slug %} · {% endif %}<a href="{% url 'admin:public_workouts_publicworkoutsubscription_change' subscription.pk %}">Editar assinatura no admin</a>{% endif %}
   </p>
 </main>
-</body></html>
+{% endblock %}

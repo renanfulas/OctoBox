@@ -261,3 +261,6 @@ body.curva-ops{min-height:100vh;margin:0;background:radial-gradient(circle at 82
   .curva-an-evo-list li{grid-template-columns:1fr auto;gap:4px 12px}
   .curva-an-evo-spark{grid-row:span 2}
 }
+
+.curva-ops-push{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.curva-ops-push p{margin:0}

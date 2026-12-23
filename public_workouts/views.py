@@ -100,9 +100,10 @@ class CurvaStaffLoginView(TemplateView):
         request.session.cycle_key()
         request.session[SESSION_KEY] = username
         # SESSION_COOKIE_AGE global e' 30min (pensado pro admin do OctoBox
-        # B2B) — curto demais pra Renan/Giovanna deixarem a fila aberta
-        # trabalhando no dia. Mesmo prazo do cockpit de analytics (8h).
-        request.session.set_expiry(8 * 60 * 60)
+        # B2B) — curto demais pro app do treinador no celular, aberto varias
+        # vezes por semana. Desativar a credencial no Admin ainda derruba a
+        # sessao na requisicao seguinte (is_staff_authenticated).
+        request.session.set_expiry(30 * 24 * 60 * 60)
         return redirect(_safe_next_url(request) or reverse('public-workout-activation-queue'))
 
 
