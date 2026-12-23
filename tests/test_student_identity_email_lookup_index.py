@@ -11,6 +11,20 @@ from student_identity.models import StudentIdentity, StudentIdentityProvider, St
 from student_identity.queries.email_lookup import identities_for_email
 
 
+@pytest.fixture(autouse=True)
+def _remove_committed_identities(request):
+    """Os testes transacionais daqui commitam identidades no schema public.
+
+    Sobrando, elas quebram quem conta `StudentIdentity` depois (ordem aleatória).
+    """
+    if request.node.get_closest_marker('django_db') is None:
+        yield
+        return
+    request.getfixturevalue('transactional_db')
+    yield
+    StudentIdentity.objects.all().delete()
+
+
 class TestEmailBlindIndexUnitTests:
     def test_index_normalizes_case_and_whitespace_and_uses_its_own_domain(self):
         key = "email-index-test-key"
