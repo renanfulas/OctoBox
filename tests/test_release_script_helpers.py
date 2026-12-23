@@ -111,6 +111,9 @@ def test_release_guard_runs_before_preparation():
     guard = source.index('\nguard_existing_release\n')
     for operation in ('git_as_app worktree add', '-m pip install', 'cat > "${RELEASE_DIR}/.release-manifest"'):
         assert guard < source.index(operation)
+    # LFS: baixa antes de criar a release e materializa antes do collectstatic.
+    assert guard < source.index('\nlfs_fetch_release\n') < source.index('git_as_app worktree add')
+    assert source.index('\nlfs_checkout_release\n') < source.index('collectstatic --noinput')
 
 
 @pytest.mark.parametrize('had_predecessor', (True, False))
@@ -245,3 +248,88 @@ def test_failed_first_activation_stops_worker_and_removes_live_state(tmp_path):
     assert result.returncode == 0, result.stderr
     assert 'stop octobox-public-workout-rest-alerts' in (tmp_path / 'services.log').read_text().splitlines()
     assert sorted(path.name for path in tmp_path.iterdir()) == ['services.log']
+
+
+def _lfs_repo(tmp_path, *, track_with_lfs):
+    """Origem e checkout de bootstrap reais, sem rede e sem os filtros da maquina."""
+    if subprocess.run(['git', 'lfs', 'version'], capture_output=True).returncode != 0:
+        pytest.skip('git-lfs is required to exercise the release LFS helpers')
+    config = tmp_path / 'gitconfig'
+    config.write_text('[user]\n\temail = t@example.test\n\tname = t\n', encoding='utf-8')
+    env = {
+        **os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': config.as_posix(),
+        'GIT_TERMINAL_PROMPT': '0',
+    }
+    origin = tmp_path / 'origin'
+    audio = origin / 'static/audio/a.mp3'
+
+    def git(*args, cwd=origin):
+        return subprocess.run(['git', *args], cwd=cwd, env=env, check=True, capture_output=True, text=True, timeout=60)
+
+    git('init', '-q', '-b', 'main', str(origin), cwd=tmp_path)
+    audio.parent.mkdir(parents=True)
+    audio.write_bytes(bytes(range(256)) * 16)
+    if track_with_lfs:
+        git('lfs', 'install', '--local')
+        (origin / '.gitattributes').write_text(
+            'static/**/*.mp3 filter=lfs diff=lfs merge=lfs -text\n', encoding='utf-8')
+    git('add', '-A')
+    git('commit', '-qm', 'audio')
+    sha = git('rev-parse', 'HEAD').stdout.strip()
+    git('clone', '-q', '--no-checkout', str(origin), str(tmp_path / 'app'), cwd=tmp_path)
+    return env, sha, audio
+
+
+def _run_lfs_release(tmp_path, env, sha, *, git_lfs_installed=True, lfs_url=None):
+    source = (ROOT / 'scripts/linux/deploy_octobox.sh').read_text(encoding='utf-8')
+    pointer = re.search(r'(?m)^LFS_POINTER=.*$', source).group(0)
+    origin_git = (tmp_path / 'origin/.git').as_uri()
+    git_as_app = 'GIT_LFS_SKIP_SMUDGE=1 git -C "$APP_DIR" "$@"'
+    if not git_lfs_installed:
+        git_as_app = 'if [[ "$1" == lfs ]]; then return 1; fi; ' + git_as_app
+    script = '\n'.join((
+        'set -euo pipefail',
+        pointer,
+        'APP_DIR="$REVIEW_ROOT/app"',
+        'RELEASE_DIR="$REVIEW_ROOT/release"',
+        f'TARGET_SHA={sha}',
+        f'OCTOBOX_LFS_URL="{lfs_url or origin_git}"',
+        'git_as_app() { ' + git_as_app + '; }',
+        'git_in_release() { GIT_LFS_SKIP_SMUDGE=1 git -C "$RELEASE_DIR" "$@"; }',
+        shell_function('deploy_octobox.sh', 'lfs_fetch_release'),
+        shell_function('deploy_octobox.sh', 'release_has_lfs_pointers'),
+        shell_function('deploy_octobox.sh', 'lfs_checkout_release'),
+        'lfs_fetch_release',
+        'git_as_app worktree add -q --detach "$RELEASE_DIR" "$TARGET_SHA"',
+        'lfs_checkout_release',
+    ))
+    return subprocess.run(
+        [bash_path(), '--noprofile', '--norc', '-s'], input=script, text=True,
+        capture_output=True, timeout=60, env={**env, 'REVIEW_ROOT': tmp_path.as_posix()},
+    )
+
+
+def test_release_materializes_lfs_audio_without_installed_filters(tmp_path):
+    env, sha, audio = _lfs_repo(tmp_path, track_with_lfs=True)
+    result = _run_lfs_release(tmp_path, env, sha)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'release/static/audio/a.mp3').read_bytes() == audio.read_bytes()
+
+
+@pytest.mark.parametrize('failure', ('git_lfs_missing', 'download_fails'))
+def test_release_with_lfs_stops_before_creating_anything(failure, tmp_path):
+    env, sha, _audio = _lfs_repo(tmp_path, track_with_lfs=True)
+    if failure == 'git_lfs_missing':
+        result = _run_lfs_release(tmp_path, env, sha, git_lfs_installed=False)
+        assert 'git-lfs' in result.stderr
+    else:
+        result = _run_lfs_release(tmp_path, env, sha, lfs_url=(tmp_path / 'nowhere').as_uri())
+    assert result.returncode != 0
+    assert not (tmp_path / 'release').exists()
+
+
+def test_release_without_lfs_files_does_not_require_git_lfs(tmp_path):
+    env, sha, audio = _lfs_repo(tmp_path, track_with_lfs=False)
+    result = _run_lfs_release(tmp_path, env, sha, git_lfs_installed=False)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'release/static/audio/a.mp3').read_bytes() == audio.read_bytes()

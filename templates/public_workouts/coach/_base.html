@@ -1,0 +1,100 @@
+{% load static %}<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0a0e1a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Curva">
+<link rel="manifest" href="/public-workouts/coach/manifest.webmanifest">
+<!-- Mesmos icones do PWA do aluno (STUDENT_APP_ICON_* / STUDENT_APP_APPLE_TOUCH_ICON
+     em student_app/views/base.py) -- nenhum arquivo de icone novo criado aqui. -->
+<link rel="apple-touch-icon" href="/static/images/student-app-apple-touch-icon.png">
+<link rel="icon" href="/static/images/student-app-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/images/student-app-icon-192.png" sizes="192x192" type="image/png">
+<title>{% block page_title %}Curva · operação{% endblock %}</title>
+<link rel="stylesheet" href="{% static 'css/public_workouts/account.css' %}">
+<link rel="stylesheet" href="{% static 'css/public_workouts/staff_ops.css' %}">
+<style>
+/* Banner de instalacao deste shell -- escopo proprio, nao reaproveita
+   install-prompt.css (feito pro --accent por-plano do _base.html do
+   aluno, que a area de staff nunca carrega). Paleta fixa vinda dos
+   tokens --curve-* de account.css, ja' linkado acima. */
+.curva-ops-install{position:fixed;left:16px;right:16px;bottom:16px;z-index:40;display:none;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px;border-radius:14px;border:1px solid var(--curve-border);background:rgba(16,24,42,.96);box-shadow:0 12px 32px rgba(0,0,0,.4)}
+.curva-ops-install.is-visible{display:flex}
+.curva-ops-install__copy{flex:1 1 220px;margin:0;color:var(--curve-text);font-size:.85rem}
+.curva-ops-install__button{flex:none;padding:9px 16px;border:0;border-radius:10px;background:var(--curve-cyan);color:#06101a;font:inherit;font-weight:800;cursor:pointer}
+</style>
+{% block extra_head %}{% endblock %}
+</head>
+<body class="curva-ops">
+{% block body %}{% endblock %}
+<div class="curva-ops-install" id="curva-ops-install" aria-live="polite">
+  <p class="curva-ops-install__copy" id="curva-ops-install-copy"></p>
+  <button class="curva-ops-install__button" id="curva-ops-install-button" type="button"></button>
+</div>
+<script>
+/* Inline de proposito (mesmo motivo do _base.html do aluno): bootstrap de
+   PWA, roda antes de tudo. Mesma UX de install-prompt do aluno (deteccao
+   de beforeinstallprompt + banner proprio pro iOS, que nao tem prompt
+   nativo), SEM nada de cache offline/IndexedDB -- o treinador usa esta
+   area sempre online, diferente do aluno na academia. */
+(function () {
+  var installPrompt = null;
+  var installRoot = document.getElementById('curva-ops-install');
+  var installCopy = document.getElementById('curva-ops-install-copy');
+  var installButton = document.getElementById('curva-ops-install-button');
+  var isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  var isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+
+  function showInstall(copy, buttonLabel, onClick) {
+    if (!installRoot || !installCopy || !installButton || isStandalone) {
+      return;
+    }
+    installCopy.textContent = copy;
+    installButton.textContent = buttonLabel;
+    installButton.onclick = onClick;
+    installRoot.classList.add('is-visible');
+  }
+
+  if (isIos) {
+    showInstall('No iPhone/iPad, toque em Compartilhar e depois em Adicionar à Tela de Início.', 'Entendi', function () {
+      installRoot.classList.remove('is-visible');
+    });
+  }
+
+  if (!('serviceWorker' in navigator)) {
+    return;
+  }
+
+  window.addEventListener('beforeinstallprompt', function (event) {
+    event.preventDefault();
+    installPrompt = event;
+    showInstall('Instale o painel do treinador na tela inicial para abrir como app.', 'Instalar app', function () {
+      if (!installPrompt) {
+        return;
+      }
+      installPrompt.prompt();
+      installPrompt.userChoice.finally(function () {
+        installPrompt = null;
+        installRoot.classList.remove('is-visible');
+      });
+    });
+  });
+
+  window.addEventListener('appinstalled', function () {
+    if (installRoot) {
+      installRoot.classList.remove('is-visible');
+    }
+  });
+
+  window.addEventListener('load', function () {
+    navigator.serviceWorker
+      .register('/public-workouts/coach/sw.js', { scope: '/' })
+      .catch(function () {
+        // O painel continua funcionando mesmo sem o service worker.
+      });
+  });
+})();
+</script>
+{% block extra_scripts %}{% endblock %}
+</body></html>

@@ -200,4 +200,19 @@ def finish_session(*, account_id, plan_slug, session_id, partial=False):
             topic=TOPIC_TRAINING_COMPLETED, aggregate_type='training_session',
             aggregate_id=session.pk, version=1,
         )
+
+    # Segunda mensagem independente, mesmo evento (molde de billing.py:
+    # duas chamadas de enqueue_outbox, cada uma com seu proprio retry e
+    # chave de idempotencia). Diferente do aviso ao aluno acima, este NAO
+    # fica dentro do `if not partial`: o staff precisa ser avisado tanto em
+    # treino completo quanto parcial (decisao de produto confirmada).
+    from .models import PublicWorkoutStaffPushSubscription
+    from .outbox import TOPIC_STAFF_TRAINING_COMPLETED, enqueue_outbox
+    if configured() and PublicWorkoutStaffPushSubscription.objects.filter(
+        revoked_at__isnull=True, credential__is_active=True,
+    ).exists():
+        enqueue_outbox(
+            topic=TOPIC_STAFF_TRAINING_COMPLETED, aggregate_type='training_session',
+            aggregate_id=session.pk, version=1,
+        )
     return session, True

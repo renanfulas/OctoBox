@@ -40,7 +40,10 @@ jobs:
       - name: Run Pip-Audit (Dependency Scan)
         run: |
           if [ -f requirements.txt ]; then
-            pip-audit -r requirements.txt
+            # CVE-2026-137940 (Pillow/ImageMath div-by-INT32_MIN crash, GHSA-rr9w-vmjp-9cg9):
+            # sem versao corrigida publicada ainda (Pillow segue em 13.0.0 na PyPI em
+            # 2026-12-23). Remover este --ignore-vuln assim que uma release corrigida sair.
+            pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
           else
             echo "requirements.txt nao encontrado; pulando pip-audit."
           fi
