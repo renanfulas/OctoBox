@@ -10,6 +10,7 @@ os dois sem precisar duplicar nenhum dos dois aqui."""
 
 from django.urls import path
 
+from .coach_builder import CoachProgramBuilderView, CoachProgramPreviewView, CoachProgramStatusView
 from .coach_pwa import CoachManifestView, CoachPushSubscriptionView, CoachServiceWorkerView
 from .views import (
     CoachAnalyticsView,
@@ -40,5 +41,20 @@ urlpatterns = [
         'public-workouts/alunos/<int:account_id>/',
         CoachStudentDetailView.as_view(),
         name='public-workout-coach-student-detail',
+    ),
+    path(
+        'public-workouts/alunos/<int:account_id>/treino/',
+        CoachProgramBuilderView.as_view(),
+        name='public-workout-coach-program',
+    ),
+    path(
+        'public-workouts/alunos/<int:account_id>/treino/status',
+        CoachProgramStatusView.as_view(),
+        name='public-workout-coach-program-status',
+    ),
+    path(
+        'public-workouts/alunos/<int:account_id>/treino/previa',
+        CoachProgramPreviewView.as_view(),
+        name='public-workout-coach-program-preview',
     ),
 ]

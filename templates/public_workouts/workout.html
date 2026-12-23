@@ -55,7 +55,7 @@ PONTOS CRITICOS:
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ program.program_label }}</title>
 <meta name="theme-color" content="#0A0E1A">
-<link rel="manifest" href="{% url 'public-workout-manifest' plan_slug=plan_slug %}">
+{% if not preview_mode %}<link rel="manifest" href="{% url 'public-workout-manifest' plan_slug=plan_slug %}">{% endif %}
 <link rel="stylesheet" href="{% static 'css/student_app/app.css' %}?v={{ asset_version }}">
 <link rel="stylesheet" href="{% static 'css/design-system/components/tables.css' %}?v={{ asset_version }}">
 <link rel="stylesheet" href="{% static 'css/design-system/components/interactive-tabs.css' %}?v={{ asset_version }}">
@@ -80,6 +80,7 @@ PONTOS CRITICOS:
   } catch (error) {}
 </script>
 <main class="workout-shell">
+  {% if preview_mode %}{% include 'public_workouts/partials/_preview_banner.html' %}{% endif %}
 
   <header class="workout-topbar">
     <div class="workout-topbar-main">
@@ -258,7 +259,7 @@ PONTOS CRITICOS:
         {% endfor %}
       </nav>
 
-      {% include 'public_workouts/partials/_guided_workout.html' %}
+      {% if not preview_mode %}{% include 'public_workouts/partials/_guided_workout.html' %}{% endif %}
 
       <div class="interactive-tab-container"{% if workout_selection.selected_day_id %} data-default-panel="workout-day-{{ workout_selection.selected_day_id }}"{% endif %}>
         {% if not program.days %}
@@ -709,7 +710,7 @@ PONTOS CRITICOS:
         {% endif %}
       </article>
 
-      <button type="button" class="workout-signout-button" data-workout-signout data-signout-url="{% url 'public-workout-signout' plan_slug=plan_slug %}">Sair da conta</button>
+      {% if not preview_mode %}<button type="button" class="workout-signout-button" data-workout-signout data-signout-url="{% url 'public-workout-signout' plan_slug=plan_slug %}">Sair da conta</button>{% endif %}
     </section>
 
   </div>
@@ -755,6 +756,6 @@ PONTOS CRITICOS:
 
 {% include 'public_workouts/partials/_guided_focus.html' %}
 
-{% include 'public_workouts/partials/_workout_scripts.html' %}
+{% if preview_mode %}{% include 'public_workouts/partials/_workout_preview_scripts.html' %}{% else %}{% include 'public_workouts/partials/_workout_scripts.html' %}{% endif %}
 </body>
 </html>

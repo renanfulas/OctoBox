@@ -29,12 +29,10 @@
       {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="curva-ops-whatsapp-button curva-ops-whatsapp-button--lg">Chamar no WhatsApp</a>
       {% else %}<span class="curva-ops-meta">Sem WhatsApp cadastrado — adicione em <a href="{% url 'admin:public_workouts_publicworkoutaccount_change' account.pk %}">Contas (admin)</a>.</span>{% endif %}
       {% if subscription %}
-      <form method="post" class="curva-ops-inline-form">{% csrf_token %}
-        <button type="submit" class="curva-ops-secondary-button">Gerar novo rascunho de treino</button>
-      </form>
+      <a href="{% url 'public-workout-coach-program' account.pk %}" class="curva-ops-primary-button">Montar treino</a>
       {% endif %}
     </div>
-    {% if pending_draft %}<p class="curva-ops-meta">Já existe um rascunho aguardando revisão — <a href="{% url 'admin:public_workouts_publicworkoutprogramdraft_change' pending_draft.pk %}">revisar no admin</a>.</p>{% endif %}
+    {% if pending_draft and subscription %}<p class="curva-ops-meta">Há um rascunho aguardando revisão — <a href="{% url 'public-workout-coach-program' account.pk %}">revisar e publicar</a>.</p>{% endif %}
   </section>
 
   <section class="curva-ops-card" aria-label="Evolução por movimento">
