@@ -31,6 +31,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt update
 apt install -y \
   git \
+  git-lfs \
   python3 \
   python3-venv \
   python3-pip \
