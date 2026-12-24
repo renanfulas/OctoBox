@@ -15,7 +15,10 @@ fi
 # mesmo comportamento de sempre. Serve pra nao depender de um provedor so.
 : "${OCTOBOX_BACKUP_REMOTE_SECONDARY:=}"
 
-APP_DIR="${OCTOBOX_APP_HOME}/app"
+# Raiz do release de onde este script roda (systemd usa /srv/octobox/current).
+# Antes chamava ${OCTOBOX_APP_HOME}/app, um checkout de bootstrap que o deploy
+# nao atualiza: o backup diario rodava uma copia velha do backup_postgres.sh.
+APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${OCTOBOX_APP_HOME}/shared/octobox.env"
 STATE_DIR="${OCTOBOX_APP_HOME}/shared/deploy-state"
 LAST_BACKUP_FILE="${STATE_DIR}/last_backup_path"

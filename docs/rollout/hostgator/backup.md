@@ -97,7 +97,12 @@ PGPASSWORD='<senha>' bash scripts/linux/backup_postgres.sh \
 2. arquivo `octobox-*.dump.manifest.json` criado e enviado junto;
 3. timestamp coerente com agora;
 4. **cópia remota confirmada** (`last_backup_remote_path` aponta pro R2);
-5. `rclone lsf r2:octobox-backups/octoboxfit-production/ | tail` mostra dump e manifesto novos.
+5. `rclone lsf "$OCTOBOX_BACKUP_REMOTE/$OCTOBOX_BACKUP_REMOTE_PREFIX/" | tail` (valores no
+   `octobox.env`) mostra dump e manifesto novos.
+
+O `octobox-runtime-check` falha se a última cópia **externa** passar de 36h (banco) ou 288h
+(segredos). Dumps criados pelo deploy ficam só no servidor e não contam. Sem
+`OCTOBOX_ALERT_WEBHOOK_URL` a falha só aparece no `systemctl --failed`.
 
 ## Failure checks — PARE e investigue se:
 
