@@ -472,9 +472,7 @@ def notify_client_subscription_active(subscription, *, previous_status: str, bas
 
     account = subscription.account
     tier_label = subscription.get_tier_display()
-    # Primeiro mes de presente (R$ 0): nao anunciar "R$0,00/mês" para quem paga depois.
-    amount = _latest_paid_amount(subscription)
-    amount_str = _format_brl(amount) if amount else ''
+    amount_str = _format_brl(paid) if (paid := _latest_paid_amount(subscription)) else ''  # presente (R$ 0): sem valor
     is_new_sale = previous_status == PublicWorkoutSubscriptionStatus.PENDING_PAYMENT
     intake_url = _build_intake_url(subscription, base_url=base_url)
 

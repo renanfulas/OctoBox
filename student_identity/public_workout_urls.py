@@ -14,9 +14,9 @@ from .public_workout_training_analytics import PublicWorkoutTrainingSessionDetai
 
 from public_workouts.stripe_handlers import public_workout_stripe_webhook_receiver
 
+from .public_workout_gift_views import PublicWorkoutChristmasGiftView, PublicWorkoutGiftLinkView
 from .public_workout_views import (
     PublicWorkoutBillingPortalView,
-    PublicWorkoutChristmasGiftView,
     PublicWorkoutAccountSignOutView,
     PublicWorkoutAccountView,
     PublicWorkoutColdSignupView,
@@ -28,7 +28,6 @@ from .public_workout_views import (
     PublicWorkoutFunnelAnalyticsView,
     PublicWorkoutFunnelAnalyticsLoginView,
     PublicWorkoutFunnelAnalyticsLogoutView,
-    PublicWorkoutGiftLinkView,
     PublicWorkoutLandingView,
     PublicWorkoutJullyAnalyticsView,
     PublicWorkoutJullyLandingView,
