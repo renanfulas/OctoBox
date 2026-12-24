@@ -51,7 +51,7 @@ from django.views.decorators.http import require_POST
 from integrations.mesh import FAILURE_KIND_NON_RETRYABLE, FAILURE_KIND_RETRYABLE
 from integrations.stripe.models import PaymentWebhookEvent
 
-from . import billing
+from . import billing, christmas_gift_checkout
 from .models import PublicWorkoutCheckoutLead, PublicWorkoutSubscription, PublicWorkoutSubscriptionStatus
 from .stripe_checkout import _TIER_PRICE_SETTINGS
 
@@ -203,7 +203,9 @@ def _confirm_tier_price(
         return
     stripe.api_key = secret_key
 
-    stripe_subscription = stripe.Subscription.retrieve(stripe_subscription_id)
+    from .stripe_checkout import as_dict
+
+    stripe_subscription = as_dict(stripe.Subscription.retrieve(stripe_subscription_id))
     real_price_id = stripe_subscription['items']['data'][0]['price']['id']
 
     if not custom_price:
@@ -229,6 +231,22 @@ def _confirm_tier_price(
     return True
 
 
+def _is_free_checkout(session) -> bool:
+    """Checkout de total R$ 0 (cupom de 100%, como o presente de Natal)."""
+    return session.get('amount_total') == 0 and session.get('payment_status') in ('paid', 'no_payment_required')
+
+
+def _activate_free_checkout(subscription, session) -> None:
+    """Sem cobranca, a Stripe pode nao emitir invoice.payment_succeeded: o
+    proprio checkout concluido libera o acesso. Idempotente por invoice."""
+    billing.record_successful_invoice_payment(
+        subscription,
+        stripe_invoice_id=session.get('invoice') or session.get('id') or '',
+        gross_amount=_cents_to_decimal(0),
+        due_date=timezone.localdate(),
+    )
+
+
 def _handle_checkout_session_completed(event: PaymentWebhookEvent) -> None:
     session = event.payload.get('data', {}).get('object', {})
     metadata = session.get('metadata', {}) or {}
@@ -237,6 +255,11 @@ def _handle_checkout_session_completed(event: PaymentWebhookEvent) -> None:
 
     subscription_local_id = metadata.get('public_workout_subscription_id')
     lead_id = metadata.get('public_workout_checkout_lead_id')
+    if metadata.get(christmas_gift_checkout.DIRECT_FLAG) == '1':
+        gift_lead = christmas_gift_checkout.lead_for_gift_session(session)
+        if gift_lead is None:
+            return  # ja' era aluno: a assinatura nova foi cancelada sem cobranca.
+        lead_id = gift_lead.pk
     if lead_id:
         lead = PublicWorkoutCheckoutLead.objects.filter(pk=lead_id).first()
         if lead is None:
@@ -244,6 +267,11 @@ def _handle_checkout_session_completed(event: PaymentWebhookEvent) -> None:
         lead.stripe_customer_id = session.get('customer') or lead.stripe_customer_id
         lead.stripe_subscription_id = session.get('subscription') or lead.stripe_subscription_id
         lead.save(update_fields=['stripe_customer_id', 'stripe_subscription_id', 'updated_at'])
+        if _is_free_checkout(session):
+            _activate_free_checkout(billing.provision_paid_checkout_lead(
+                lead.pk, customer_id=lead.stripe_customer_id,
+                stripe_subscription_id=lead.stripe_subscription_id,
+            ), session)
         return
     if not subscription_local_id:
         raise ValueError(f'checkout.session.completed do corredor sem public_workout_subscription_id. event={event.event_id}')
@@ -262,13 +290,15 @@ def _handle_checkout_session_completed(event: PaymentWebhookEvent) -> None:
             subscription, customer_id=stripe_customer_id, stripe_subscription_id=stripe_subscription_id
         )
 
-    _confirm_tier_price(
+    price_confirmed = _confirm_tier_price(
         subscription,
         stripe_subscription_id=stripe_subscription_id,
         tier_from_metadata=metadata.get('tier'),
         event_id=event.event_id,
         custom_price=metadata.get('custom_price') == '1',
     )
+    if price_confirmed and _is_free_checkout(session):
+        _activate_free_checkout(subscription, session)
     from public_workouts.acquisition import bind_acquisition_session, record_funnel_event
     from public_workouts.models import PublicWorkoutAcquisitionSession
 

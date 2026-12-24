@@ -16,6 +16,7 @@ from public_workouts.stripe_handlers import public_workout_stripe_webhook_receiv
 
 from .public_workout_views import (
     PublicWorkoutBillingPortalView,
+    PublicWorkoutChristmasGiftView,
     PublicWorkoutAccountSignOutView,
     PublicWorkoutAccountView,
     PublicWorkoutColdSignupView,
@@ -27,6 +28,7 @@ from .public_workout_views import (
     PublicWorkoutFunnelAnalyticsView,
     PublicWorkoutFunnelAnalyticsLoginView,
     PublicWorkoutFunnelAnalyticsLogoutView,
+    PublicWorkoutGiftLinkView,
     PublicWorkoutLandingView,
     PublicWorkoutJullyAnalyticsView,
     PublicWorkoutJullyLandingView,
@@ -62,6 +64,8 @@ urlpatterns = [
         name='public-workout-custom-checkout',
     ),
     path('garantia/reembolso', PublicWorkoutRefundRequestView.as_view(), name='public-workout-refund-request'),
+    path('natal.json', PublicWorkoutChristmasGiftView.as_view(), name='public-workout-christmas-gift'),
+    path('presente/<str:code>/', PublicWorkoutGiftLinkView.as_view(), name='public-workout-gift-link'),
     path('minha-conta', PublicWorkoutAccountView.as_view(), name='public-workout-account'),
     path('minha-conta/sair', PublicWorkoutAccountSignOutView.as_view(), name='public-workout-account-signout'),
     path('anamnese', PublicWorkoutTrainingIntakeView.as_view(), name='public-workout-training-intake'),

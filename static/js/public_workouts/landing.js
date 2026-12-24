@@ -24,6 +24,7 @@
     email_ou_tier_invalido: 'Confira o e-mail digitado.',
     aceite_contrato_obrigatorio: 'Aceite os Termos e a Política de Privacidade para continuar.',
     stripe_nao_configurado: 'Não foi possível iniciar o pagamento agora. Tente novamente em alguns minutos.',
+    presente_indisponivel: 'Esse presente já foi usado, venceu ou é o seu próprio. Nada foi cobrado.',
   };
 
   function eventId() {
@@ -64,6 +65,8 @@
       var tier = form.getAttribute('data-tier');
       var accepted = form.querySelector('input[name="accept_contract"]');
       var invite = form.querySelector('input[name="invite_token"]');
+      var news = form.querySelector('input[name="marketing_consent"]');
+      var gift = form.querySelector('input[name="gift_code"]');
       var buttonLabel = button ? button.textContent : '';
       form.setAttribute('aria-busy', 'true');
 
@@ -86,7 +89,9 @@
           },
           body: 'email=' + encodeURIComponent(email) + '&tier=' + encodeURIComponent(tier) +
             '&accept_contract=' + encodeURIComponent(accepted && accepted.checked ? '1' : '') +
-            '&invite_token=' + encodeURIComponent(invite ? invite.value : ''),
+            '&invite_token=' + encodeURIComponent(invite ? invite.value : '') +
+            '&marketing_consent=' + encodeURIComponent(news && news.checked ? '1' : '') +
+            '&gift_code=' + encodeURIComponent(gift ? gift.value : ''),
         })
         .then(function (response) {
           return response.json().then(function (data) {

@@ -1,6 +1,7 @@
 {% load static %}<form class="curva-signup-form" data-curva-signup-form data-tier="{{ tier }}" action="{% url 'public-workout-cold-signup' %}" method="post">
   {% csrf_token %}
   {% if invite_token %}<input type="hidden" name="invite_token" value="{{ invite_token }}">{% endif %}
+  {% if gift %}<input type="hidden" name="gift_code" value="{{ gift }}">{% endif %}
   {% if capacity.mode == 'enforce' and not capacity.checkout_allowed %}<p class="curva-capacity-status">Agenda cheia agora · entre na lista de prioridade</p>{% elif capacity.mode == 'warn' and capacity.configured and not capacity.raw_available %}<p class="curva-capacity-status">Alta demanda nesta janela de atendimento</p>{% endif %}
   <label class="curva-signup-label" for="curva-email-{{ tier }}">Seu e-mail para começar</label>
   <input id="curva-email-{{ tier }}" type="email" name="email" placeholder="seu@email.com" required autocomplete="email" autocapitalize="none" spellcheck="false" aria-describedby="curva-status-{{ tier }}">
