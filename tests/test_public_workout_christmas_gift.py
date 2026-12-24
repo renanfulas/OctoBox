@@ -259,7 +259,7 @@ class ChristmasGiftTests(TestCase):
 
         self.assertTrue(data['active'])
         self.assertTrue(data['share_url'].startswith('https://wa.me/?text='))
-        self.assertEqual(create.call_args.kwargs['max_redemptions'], 1)
+        self.assertNotIn('max_redemptions', create.call_args.kwargs)
 
     def test_popup_stops_after_the_deadline(self):
         self._login(self._student('aluno@gmail.com'))

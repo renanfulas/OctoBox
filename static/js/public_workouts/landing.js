@@ -24,7 +24,7 @@
     email_ou_tier_invalido: 'Confira o e-mail digitado.',
     aceite_contrato_obrigatorio: 'Aceite os Termos e a Política de Privacidade para continuar.',
     stripe_nao_configurado: 'Não foi possível iniciar o pagamento agora. Tente novamente em alguns minutos.',
-    presente_indisponivel: 'Esse presente já foi usado, venceu ou é o seu próprio. Nada foi cobrado.',
+    presente_indisponivel: 'Esse presente venceu ou é o seu próprio. Nada foi cobrado.',
   };
 
   function eventId() {

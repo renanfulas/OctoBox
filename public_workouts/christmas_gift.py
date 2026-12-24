@@ -6,8 +6,10 @@ COMO FUNCIONA:
 - 1 Coupon na Stripe (COUPON_ID, 100% uma vez, so' no produto Essencial),
   criado por `manage.py create_christmas_gift_coupon`. Enquanto ele nao
   existir a campanha fica desligada: o pop-up nao aparece.
-- 1 Promotion Code de uso unico por aluno, derivado do id da conta (sem
-  tabela nova). `metadata.referrer_account_id` diz quem presenteou.
+- 1 Promotion Code por aluno, derivado do id da conta (sem tabela nova).
+  `metadata.referrer_account_id` diz quem presenteou.
+- Sem limite de uso: cartao recusado consumia o codigo de uso unico antes
+  de existir assinatura.
 - O pop-up aparece ate POPUP_ENDS_AT; o presente vale ate REDEEM_ENDS_AT.
 """
 
@@ -81,7 +83,6 @@ def ensure_gift_code(account_id: int) -> str:
             stripe.PromotionCode.create(
                 promotion={'type': 'coupon', 'coupon': COUPON_ID},
                 code=code,
-                max_redemptions=1,
                 expires_at=int(REDEEM_ENDS_AT.timestamp()),
                 metadata={'campaign': CAMPAIGN, 'referrer_account_id': str(account_id)},
             )
