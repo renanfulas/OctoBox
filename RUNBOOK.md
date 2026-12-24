@@ -17,6 +17,11 @@ O projeto está configurado com GitHub Actions (`security-scanners.yml`) que rod
 - **Pip-Audit**: Verifica se as bibliotecas no `requirements.txt` possuem falhas conhecidas (CVEs).
 - **Safety**: Check complementar de segurança de dependências.
 
+### 3. Acesso do servidor ao GitHub (repositório privado)
+O usuário `octobox` lê o código e os arquivos Git LFS pela chave `/srv/octobox/.ssh/id_ed25519`,
+cadastrada no GitHub como *deploy key* somente leitura. Em servidor novo, crie a chave e cadastre-a
+antes do primeiro bootstrap, usando `OCTOBOX_REPO=git@github.com:renanfulas/OctoBox.git`.
+
 ---
 
 ## 🚀 Performance e Escala

@@ -144,5 +144,47 @@ class BackupSyncReleaseTests(unittest.TestCase):
         self.assertIn('dirname -- "${BASH_SOURCE[0]}")/../.."', script)
 
 
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "scripts de producao sao Linux")
+class FailureNotificationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.calls = self.tmp / "calls"
+        self.path_bin = self.tmp / "path"
+        _executable(self.path_bin / "journalctl", "echo linha-do-registro")
+
+    def _notify(self, *, email="ops@example.test", python_exit=0):
+        _executable(
+            self.path_bin / "python3",
+            f'echo "$OCTOBOX_ALERT_UNIT $OCTOBOX_ALERT_LOG" >> "{self.calls}"; exit {python_exit}',
+        )
+        env = dict(os.environ, OCTOBOX_ALERT_EMAIL=email, STATE_DIRECTORY=str(self.tmp))
+        env["PATH"] = f"{self.path_bin}{os.pathsep}{env['PATH']}"
+        return subprocess.run(
+            ["bash", str(SCRIPTS / "notify_failure.sh"), "octobox-backup.service"],
+            env=env, capture_output=True, text=True,
+        )
+
+    def _sent(self) -> list[str]:
+        return self.calls.read_text(encoding="utf-8").splitlines() if self.calls.exists() else []
+
+    def test_sends_once_and_stays_quiet_until_the_window_passes(self):
+        self.assertEqual(self._notify().returncode, 0)
+        self.assertEqual(self._notify().returncode, 0)
+        self.assertEqual(self._sent(), ["octobox-backup.service linha-do-registro"])
+        old = time.time() - 13 * 3600
+        os.utime(self.tmp / "octobox-backup.service.sent", (old, old))
+        self._notify()
+        self.assertEqual(len(self._sent()), 2)
+
+    def test_failed_delivery_is_retried_next_time(self):
+        self.assertNotEqual(self._notify(python_exit=1).returncode, 0)
+        self.assertFalse((self.tmp / "octobox-backup.service.sent").exists())
+
+    def test_without_an_address_nothing_is_sent(self):
+        self.assertEqual(self._notify(email="").returncode, 0)
+        self.assertEqual(self._sent(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
