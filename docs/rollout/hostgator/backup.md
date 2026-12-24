@@ -51,15 +51,16 @@ sudo systemctl start octobox-backup.service      # forca uma execucao agora, nao
 cat /srv/octobox/shared/deploy-state/last_backup_remote_path   # tem que apontar pro R2, timestamp de agora
 ```
 
-**Configure o alerta de backup velho, não deixe implícito.** `check_octobox_runtime.sh`
-já verifica idade do último backup (§2 de [smoke.md](smoke.md)), mas só avisa
-alguém se `OCTOBOX_ALERT_WEBHOOK_URL` estiver definido:
+**Aviso de falha.** `octobox-backup`, `octobox-env-backup` e `octobox-runtime-check`
+têm `OnFailure=octobox-alert@%n.service`, que manda e-mail (no máximo um a cada 12h por
+serviço). O destino fica no `octobox.env`; vazio, ninguém é avisado:
 ```bash
-# no octobox.env
-OCTOBOX_ALERT_WEBHOOK_URL=<webhook do Slack/Discord/etc>
+OCTOBOX_ALERT_EMAIL=<e-mail de quem cuida do servidor>
 ```
-Sem isso, um timer que parou de rodar fica invisível até o dia em que alguém
-precisa restaurar e descobre que o "backup diário" não existe há meses.
+O deploy não instala unidades do systemd. Em servidor novo, copie
+`infra/hostgator-vps/systemd/octobox-alert@.service` e os três `.service` acima para
+`/etc/systemd/system/` e rode `systemctl daemon-reload`. `OCTOBOX_ALERT_WEBHOOK_URL`
+(Slack/Discord) continua opcional no `check_octobox_runtime.sh`.
 
 ## 2. Backup manual (sob demanda) — `backup_and_sync_postgres.sh`
 
@@ -101,8 +102,7 @@ PGPASSWORD='<senha>' bash scripts/linux/backup_postgres.sh \
    `octobox.env`) mostra dump e manifesto novos.
 
 O `octobox-runtime-check` falha se a última cópia **externa** passar de 36h (banco) ou 288h
-(segredos). Dumps criados pelo deploy ficam só no servidor e não contam. Sem
-`OCTOBOX_ALERT_WEBHOOK_URL` a falha só aparece no `systemctl --failed`.
+(segredos). Dumps criados pelo deploy ficam só no servidor e não contam.
 
 ## Failure checks — PARE e investigue se:
 
