@@ -1,0 +1,31 @@
+{% load static %}<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0a0e1a">
+<title>Seu presente de Natal — Curva</title>
+<meta property="og:title" content="Você ganhou um presente de Natal 🎁">
+<meta property="og:description" content="O primeiro mês da Curva (plano Essencial) por R$ 0.">
+<meta property="og:image" content="{{ gift_image_url }}">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="{% static 'css/public_workouts/christmas-gift.css' %}?v={{ static_asset_version }}">
+</head>
+<body class="natal-page">
+<main class="natal">
+  <div class="natal__card">
+    <div class="natal__scene">{% include 'public_workouts/partials/_christmas_art.html' %}</div>
+    <p class="natal__eyebrow">✦ Presente de Natal ✦</p>
+    <h1 class="natal__title">Abrindo o seu presente…</h1>
+    <p class="natal__lead">O primeiro mês da Curva por <strong>R$ 0</strong> no plano Essencial. A partir do segundo mês, R$ 97 por mês, com cancelamento quando quiser.</p>
+    <form method="post" data-natal-go data-natal-code="{{ gift_code }}">
+      {% csrf_token %}
+      <button type="submit" class="natal__go">Resgatar meu presente</button>
+    </form>
+    <p class="natal__fine">Ao continuar, você aceita os <a href="{% url 'public-workout-terms' %}">Termos</a> e a <a href="{% url 'public-workout-privacy' %}">Política de Privacidade</a>.</p>
+  </div>
+</main>
+<script src="{% static 'js/public_workouts/gift-link.js' %}?v={{ static_asset_version }}" defer></script>
+</body>
+</html>
