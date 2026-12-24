@@ -29,6 +29,8 @@ import os
 
 import requests
 
+from shared_support.anthropic_headers import anthropic_workspace_headers
+
 logger = logging.getLogger(__name__)
 
 _OPENAI_CHAT_URL = 'https://api.openai.com/v1/chat/completions'
@@ -175,6 +177,7 @@ def _call_anthropic(*, system: str, slugs_block: str, user: str, api_key: str) -
                 'x-api-key': api_key,
                 'anthropic-version': _ANTHROPIC_API_VERSION,
                 'Content-Type': 'application/json',
+                **anthropic_workspace_headers(),
             },
             json={
                 'model': _ANTHROPIC_MODEL,

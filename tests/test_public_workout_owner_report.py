@@ -121,12 +121,13 @@ class OwnerReportSendTests(TestCase):
         self.assertIn('Sumiram do treino', kwargs['text_body'])
 
     def test_agent_report_goes_out_with_names_and_request_has_no_pii(self):
-        with mock.patch.dict('os.environ', {'ANTHROPIC_API_KEY': 'test-key'}), \
+        with mock.patch.dict('os.environ', {'ANTHROPIC_API_KEY': 'test-key', 'ANTHROPIC_WORKSPACE_ID': 'wrkspc_test'}), \
                 mock.patch('public_workouts.owner_report.requests.post', return_value=_agent_reply(AGENT_REPORT)) as post, \
                 mock.patch(SENDER) as send:
             result = send_owner_report()
 
         self.assertTrue(result['email']['from_agent'])
+        self.assertEqual(post.call_args.kwargs['headers']['anthropic-workspace-id'], 'wrkspc_test')
         body = post.call_args.kwargs['json']
         self.assertEqual(body['model'], 'claude-opus-5-5')
         self.assertEqual(body['output_config']['format']['type'], 'json_schema')

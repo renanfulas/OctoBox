@@ -40,6 +40,7 @@ from decimal import Decimal
 import requests
 from django.conf import settings
 from django.urls import reverse
+from shared_support.anthropic_headers import anthropic_workspace_headers
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +265,7 @@ def generate_owner_report_ai(facts: dict) -> dict | None:
                 'anthropic-version': _ANTHROPIC_API_VERSION,
                 'anthropic-beta': _ANTHROPIC_FALLBACK_BETA,
                 'content-type': 'application/json',
+                **anthropic_workspace_headers(),
             },
             json={
                 'model': _model(),

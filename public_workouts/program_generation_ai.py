@@ -73,6 +73,8 @@ import os
 
 import requests
 
+from shared_support.anthropic_headers import anthropic_workspace_headers
+
 from .models import (
     PublicWorkoutPhysicalRestrictionTag,
     PublicWorkoutTrainingExperience,
@@ -300,6 +302,7 @@ def generate_program_draft_payload(
                 'x-api-key': api_key,
                 'anthropic-version': _ANTHROPIC_API_VERSION,
                 'Content-Type': 'application/json',
+                **anthropic_workspace_headers(),
             },
             json={
                 'model': _ANTHROPIC_MODEL,
