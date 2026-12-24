@@ -56,7 +56,7 @@ LINE_CEILINGS = {
     'operations/manager_workspace_queries.py': 933,
     'student_app/application/use_cases.py': 915,
     'operations/workout_board_views.py': 909,
-    'config/settings/base.py': 822,  # +3 P03: middleware depois do tenant. +4: settings do relatório semanal da Curva.
+    'config/settings/base.py': 826,  # +3 P03: middleware depois do tenant. +4: settings do relatório semanal da Curva. +4: rótulo vazio no Django 6.1.
     'public_workouts/notifications.py': 813,
     'boxcore/management/commands/seed_south_sp_box.py': 780,  # +2 P03: aplica o fence ao seed tenant.
     'public_workouts/admin.py': 765,

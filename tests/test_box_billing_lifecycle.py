@@ -350,7 +350,13 @@ class UnarchiveBoxGuardTests(TestCase):
     def test_rejects_hostile_schema_name(self):
         from control.services import unarchive_box
 
-        box = self._box(schema_name='archived_box_x"; DROP SCHEMA public; --_20260101000000')
+        box = self._box()
+        # O django-tenants 4.x já recusa esse nome no save(); o update() simula a linha
+        # corrompida por outro caminho, que o unarchive_box precisa barrar sozinho.
+        Box.objects.filter(pk=box.pk).update(
+            schema_name='archived_box_x"; DROP SCHEMA public; --_20260101000000',
+        )
+        box.refresh_from_db()
         with self.assertRaises(ValueError):
             unarchive_box(box)
 

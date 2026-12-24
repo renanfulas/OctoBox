@@ -553,6 +553,10 @@ TIME_ZONE = 'America/Sao_Paulo'
 USE_I18N = True
 USE_TZ = True
 
+# Django 6.1: sem isto o rótulo vazio dos selects vira "- Select an option -", sem tradução pt-BR, e o resumo de filtros
+# do financeiro (finance-filter-summary.js) deixa de reconhecê-lo. Chave de transição: sai no Django 2028.
+USE_BLANK_CHOICE_DASH = True
+
 STATIC_URL = '/static/'
 globals().update(build_release_path_settings(BASE_DIR))
 # 🚀 Cache Estratégico (Epic 8 Performance)

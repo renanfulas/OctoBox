@@ -105,6 +105,22 @@ def _load_broken_tests() -> set[str]:
     return broken
 
 
+def _hide_search_path_from_query_capture() -> None:
+    """Orcamentos de query contam as queries do app, nao o `SET search_path`.
+
+    O django-tenants antecede cada query com um `SET search_path`. Ate a 3.10 ele
+    saia por um cursor cru, invisivel para CaptureQueriesContext e
+    assertNumQueries; na 4.x sai pelo cursor do Django e passa a ser contado. O
+    trafego para o banco e o mesmo.
+    """
+    from django.test.utils import CaptureQueriesContext
+
+    captured = CaptureQueriesContext.captured_queries.fget
+    CaptureQueriesContext.captured_queries = property(
+        lambda self: [q for q in captured(self) if not (q['sql'] or '').startswith('SET search_path')]
+    )
+
+
 def pytest_configure(config):
     """Gate de ambiente: OCTOBOX_REQUIRE_POSTGRES=1 converte skip em ERROR.
 
@@ -116,6 +132,7 @@ def pytest_configure(config):
     Localmente sem a variavel: comportamento normal. SQLite so entra quando o
     fallback legado for explicitamente liberado.
     """
+    _hide_search_path_from_query_capture()
     if os.environ.get('OCTOBOX_REQUIRE_POSTGRES') != '1':
         return
     # Importa settings lazily para nao forcar setup antes do Django estar pronto.
