@@ -123,19 +123,25 @@ def _login_token_for_unlocked_account_with_meal_plan(slug: str) -> str:
     return str(login_token.token)
 
 
+def _close_onboarding_wizard(page: Page) -> None:
+    """Contas E2E novas podem iniciar o wizard de onboarding, que cobre a
+    página e intercepta cliques. Ele abre 400 ms DEPOIS do load (onboarding.js):
+    quem decide se precisa esperar é o atributo do servidor, nunca um
+    is_visible() instantâneo, que numa máquina lenta chega cedo demais."""
+    wizard = page.locator('[data-onboarding-wizard]')
+    if wizard.get_attribute('data-onboarding-autostart') != 'true':
+        return
+    onboarding_close = wizard.get_by_role('button', name='Fechar tutorial')
+    expect(onboarding_close).to_be_visible()
+    onboarding_close.click()
+    expect(wizard).to_be_hidden()
+
+
 def _open_dieta_tab(page: Page, live_server, fixed_time: datetime.datetime, token: str) -> None:
     # Instala o relogio ANTES do goto -- ver docstring do modulo.
     page.clock.install(time=fixed_time)
     enter_with_magic_link(page, f'{live_server.url}/treinos/login?token={token}')
-
-    # Contas E2E novas podem iniciar o wizard de onboarding. Ele cobre a
-    # página e intercepta cliques fora do fluxo que este teste valida.
-    wizard = page.locator('[data-onboarding-wizard]')
-    onboarding_close = wizard.get_by_role('button', name='Fechar tutorial')
-    if wizard.get_attribute('data-onboarding-autostart') == 'true':
-        expect(onboarding_close).to_be_visible()
-        onboarding_close.click()
-        expect(wizard).to_be_hidden()
+    _close_onboarding_wizard(page)
 
     avaliacao_cycle = page.locator('[data-workout-cycle-nav][data-cycle-key="avaliacao"]')
     avaliacao_cycle.click()  # Inicio -> Avaliacao (1o estado do ciclo)
@@ -248,9 +254,7 @@ def test_dieta_opens_from_the_device_copy_without_network(page: Page, live_serve
 
     page.context.set_offline(True)
     page.reload()
-    wizard = page.locator('[data-onboarding-wizard]')
-    if wizard.is_visible():
-        wizard.get_by_role('button', name='Fechar tutorial').click()
+    _close_onboarding_wizard(page)
     avaliacao_cycle = page.locator('[data-workout-cycle-nav][data-cycle-key="avaliacao"]')
     avaliacao_cycle.click()
     avaliacao_cycle.click()
