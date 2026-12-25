@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   db_test:
-    image: postgres:15-alpine
+    image: postgres:16-alpine
     container_name: octobox_db_test
     environment:
       - POSTGRES_DB=octobox_test
@@ -11,7 +11,7 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - postgres_data_test:/var/lib/postgresql/data
+      - postgres16_data_test:/var/lib/postgresql/data
 
   redis_test:
     image: redis:7-alpine
@@ -20,4 +20,4 @@ services:
       - "6380:6379"
 
 volumes:
-  postgres_data_test:
+  postgres16_data_test:

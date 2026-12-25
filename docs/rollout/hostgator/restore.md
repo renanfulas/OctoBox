@@ -37,10 +37,11 @@ rclone copyto "$REMOTE/octobox-AAAAmmdd-HHmmss.dump" \
   /srv/octobox/backups/octobox-AAAAmmdd-HHmmss.dump
 ```
 
-> **Versão do `pg_restore`:** a VPS tem clientes 14 e 16. Dumps gerados até
-> dezembro/2026 saíram no formato 16, e o `pg_restore` padrão (14) os recusa com
-> `unsupported version (1.15) in file header`. Para esses, use
-> `/usr/lib/postgresql/16/bin/pg_restore`.
+> **Versão do `pg_restore`:** pode haver clientes de mais de um major instalados.
+> Use o do mesmo major que gerou o dump (campo `postgres_tool_version` do
+> `.manifest.json`) ou um mais novo: um mais antigo recusa o arquivo com
+> `unsupported version (...) in file header`. Os binários ficam em
+> `/usr/lib/postgresql/<major>/bin/`.
 
 ## 2. Criar o banco isolado
 
@@ -51,7 +52,7 @@ CREATE DATABASE octobox_restore_test OWNER octobox_app;
 ## 3. Restaurar nele — `pg_restore`
 
 ```bash
-PGPASSWORD='<senha>' /usr/lib/postgresql/16/bin/pg_restore \
+PGPASSWORD='<senha>' "/usr/lib/postgresql/<major>/bin/pg_restore" \
   --host 127.0.0.1 --port 5432 \
   --username octobox_app \
   --dbname octobox_restore_test \

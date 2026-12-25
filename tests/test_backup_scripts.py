@@ -26,7 +26,7 @@ class PgClientSelectionTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.pg_root = self.tmp / "pg"
-        # Como na VPS: o cliente 14 nao le arquivo no formato do 16.
+        # Um cliente mais antigo nao le arquivo no formato de um mais novo.
         _executable(self.pg_root / "14/bin/pg_restore", 'grep -q formato16 "$2" && exit 1; exit 0')
         _executable(self.pg_root / "16/bin/pg_restore", "exit 0")
         _executable(self.pg_root / "14/bin/pg_dump", "exit 0")

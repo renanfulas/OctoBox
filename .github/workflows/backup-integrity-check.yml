@@ -115,7 +115,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:15
+        image: postgres:16
         options: >-
           --health-cmd "pg_isready -U backup_check -d backup_check_source"
           --health-interval 10s
@@ -138,11 +138,11 @@ jobs:
           sudo apt-get install -y -qq postgresql-common ca-certificates
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client-15
-          echo "/usr/lib/postgresql/15/bin" >> "$GITHUB_PATH"
-          export PATH="/usr/lib/postgresql/15/bin:$PATH"
-          test "$(pg_dump --version | sed -E 's/.* ([0-9]+)(\..*)?/\1/')" = '15'
-          test "$(pg_restore --version | sed -E 's/.* ([0-9]+)(\..*)?/\1/')" = '15'
+          sudo apt-get install -y -qq postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          test "$(pg_dump --version | sed -E 's/.* ([0-9]+)(\..*)?/\1/')" = '16'
+          test "$(pg_restore --version | sed -E 's/.* ([0-9]+)(\..*)?/\1/')" = '16'
 
       - name: Popular banco com dois boxes, identidade e memberships canários
         env:
@@ -284,11 +284,11 @@ jobs:
           python3 -m pytest -c /dev/null --confcutdir=tests tests/test_tenant_backup_manifest.py -q
 
   # ---------------------------------------------------------------------------
-  # Como a producao: servidor PostgreSQL 14 com clientes 14 e 16 instalados.
-  # Dumps novos saem no formato do servidor; os ja existentes (formato 16)
-  # precisam continuar restauraveis.
+  # Servidor mais antigo que um dos clientes instalados (14 e 16 lado a lado).
+  # Dumps novos saem no formato do servidor; os ja gerados pelo cliente mais
+  # novo precisam continuar restauraveis.
   # ---------------------------------------------------------------------------
-  restore-como-producao:
+  restore-dumps-formato-antigo:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -347,7 +347,7 @@ jobs:
           bash scripts/linux/backup_tenant_schema.sh "${source_args[@]}" --slug alpha --output-dir /tmp/new
 
           if /usr/lib/postgresql/14/bin/pg_restore --list /tmp/legacy/octobox-*.dump >/dev/null 2>&1; then
-            echo "O dump antigo deveria estar no formato 16; o cenario de producao nao foi reproduzido." >&2
+            echo "O dump antigo deveria estar no formato 16; o cenario de cliente mais novo que o servidor nao foi reproduzido." >&2
             exit 1
           fi
           /usr/lib/postgresql/14/bin/pg_restore --list /tmp/new/octobox-*.dump >/dev/null
@@ -375,7 +375,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:15
+        image: postgres:16
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
