@@ -163,8 +163,11 @@ def verify_restore_pair(*, tenant_dump: Path, tenant_manifest_path: Path,
     for archive_manifest in (tenant, base):
         dump_match = re.search(r'\b(\d+)(?:\.\d+)?\b', str(archive_manifest.get('postgres_tool_version') or ''))
         dump_majors.append(int(dump_match.group(1)) if dump_match else 0)
-    if not source_major or source_major != base_major or source_major != target_major:
-        raise ValueError('major do PostgreSQL de origem, base e destino precisa coincidir')
+    if not source_major or source_major != base_major:
+        raise ValueError('major do PostgreSQL do dump tenant e da base full precisa coincidir')
+    # Destino mais novo e permitido: dumps de antes da troca (14) restauram no 16.
+    if target_major < source_major:
+        raise ValueError('major do PostgreSQL de destino nao pode ser menor que o da origem')
     if not restore_major or min(dump_majors) <= 0 or restore_major < max(dump_majors):
         raise ValueError('pg_restore precisa ter major igual ou superior aos clientes pg_dump dos arquivos')
     return tenant, base

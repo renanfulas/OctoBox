@@ -286,7 +286,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # Servidor mais antigo que um dos clientes instalados (14 e 16 lado a lado).
   # Dumps novos saem no formato do servidor; os ja gerados pelo cliente mais
-  # novo precisam continuar restauraveis.
+  # novo precisam continuar restauraveis. Os dumps do 14 tambem precisam
+  # restaurar num servidor mais novo (a troca da producao foi de 14 para 16).
   # ---------------------------------------------------------------------------
   restore-dumps-formato-antigo:
     runs-on: ubuntu-latest
@@ -308,6 +309,19 @@ jobs:
           POSTGRES_PASSWORD: backup_check_password
         ports:
           - 5432:5432
+      postgres16:
+        image: postgres:16
+        options: >-
+          --health-cmd "pg_isready -U backup_check -d backup_check_source"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        env:
+          POSTGRES_DB: backup_check_source
+          POSTGRES_USER: backup_check
+          POSTGRES_PASSWORD: backup_check_password
+        ports:
+          - 5416:5432
 
     steps:
       - name: Checkout
@@ -364,6 +378,19 @@ jobs:
             restored="$(psql -h 127.0.0.1 -U backup_check -d "octobox_restore_${set_name}" -tAc \
               "SELECT t.marker || ':' || s.marker FROM box_alpha.canary t JOIN public.shared_canary s ON s.id = t.shared_id")"
             test "${restored}" = 'alpha:shared'
+          done
+
+      - name: Restaurar os dumps do 14 num servidor 16
+        run: |
+          for set_name in legacy new; do
+            bash scripts/linux/restore_tenant_schema.sh \
+              --host 127.0.0.1 --port 5416 --user backup_check --slug alpha \
+              --target-database "octobox_restore_${set_name}" \
+              --backup-file /tmp/"${set_name}"/tenant-alpha-*.dump \
+              --base-backup-file /tmp/"${set_name}"/octobox-*.dump
+            restored="$(psql -h 127.0.0.1 -p 5416 -U backup_check -d "octobox_restore_${set_name}" -tAc \
+              "SELECT current_setting('server_version_num')::int / 10000 || ':' || t.marker || ':' || s.marker FROM box_alpha.canary t JOIN public.shared_canary s ON s.id = t.shared_id")"
+            test "${restored}" = '16:alpha:shared'
           done
 
   # ---------------------------------------------------------------------------
