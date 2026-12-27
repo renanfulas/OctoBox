@@ -26,6 +26,7 @@
     var status = form.querySelector('[data-wod-draft-status]');
     var recover = form.querySelector('[data-wod-draft-recover]');
     var discard = form.querySelector('[data-wod-draft-discard]');
+    var pasteButton = form.querySelector('[data-smart-paste-clipboard]');
     var url = form.dataset.draftUrl;
     if (!field || !status || !url) return;
     var active = null;
@@ -133,6 +134,9 @@
         }
       });
     }
+    function reservePasteField() {
+      if (active && active.loading) active.pasteStarted = true;
+    }
     function loadScope(scope, clearField) {
       epoch += 1;
       var ownEpoch = epoch;
@@ -140,6 +144,10 @@
         id: null, version: null, remote: null, conflict: false, loading: true,
         inFlight: false, pending: false, retryId: null } : null;
       var state = active;
+      if (form.dataset.draftKind === 'weekly' &&
+          (document.activeElement === field || document.activeElement === pasteButton)) {
+        reservePasteField();
+      }
       if (clearField) field.value = '';
       if (recover) recover.hidden = true;
       if (discard) discard.hidden = true;
@@ -160,8 +168,9 @@
         state.version = draft.version;
         state.remote = draft;
         if (ownEpoch === epoch && discard) discard.hidden = false;
-        // Campo vazio pode ser uma edição deliberada durante o GET.
-        if (ownEpoch === epoch && !field.value && !state.dirty) {
+        // Entre o toque e a colagem, o campo ainda está vazio. Ofereça a
+        // recuperação sem inserir o rascunho na posição onde o coach vai colar.
+        if (ownEpoch === epoch && !field.value && !state.dirty && !state.pasteStarted) {
           field.value = draft.source_text;
           state.text = draft.source_text;
           setStatus('Rascunho recuperado do servidor.');
@@ -256,6 +265,12 @@
       });
     });
     if (form.dataset.draftKind === 'weekly') {
+      [field, pasteButton].forEach(function (control) {
+        if (!control) return;
+        control.addEventListener('pointerdown', reservePasteField);
+        control.addEventListener('focus', reservePasteField);
+      });
+      if (pasteButton) pasteButton.addEventListener('click', reservePasteField);
       ['week_start', 'workout_program'].forEach(function (name) {
         var control = form.querySelector('[name=' + name + ']');
         if (control) control.addEventListener('change', switchScope);

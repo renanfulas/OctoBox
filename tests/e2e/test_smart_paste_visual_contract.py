@@ -476,6 +476,53 @@ def test_weekly_draft_survives_initial_program_selection_and_reload(page: Page, 
 
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('target', ['field', 'clipboard'])
+def test_late_weekly_draft_waits_for_explicit_recovery(page: Page, live_server, e2e_owner_credentials, target):
+    """O coach começa a colar enquanto a consulta do rascunho anterior ainda está em voo."""
+    page.set_viewport_size({'width': 390, 'height': 844})
+    _login(page, live_server.url, e2e_owner_credentials)
+    page.goto(f'{live_server.url}/operacao/wod/paste/?novo=1')
+    field = page.locator('[name=source_text]')
+    program = page.locator('[name=workout_program]')
+    saved = 'Terça\nWOD\n10 burpees'
+    program.select_option(label='CrossFit')
+    field.fill(saved)
+    expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho salvo no servidor')
+
+    page.reload()
+    pending = []
+
+    def hold_draft(route):
+        if route.request.method == 'GET':
+            pending.append(route)
+        else:
+            route.continue_()
+
+    page.route('**/operacao/wod/rascunho/**', hold_draft)
+    with page.expect_request(lambda req: '/operacao/wod/rascunho/' in req.url and req.method == 'GET'):
+        program.select_option(label='CrossFit')
+    control = field if target == 'field' else page.locator('[data-smart-paste-clipboard]')
+    control.focus()
+    pending[0].continue_()
+    recover = page.locator('[data-wod-draft-recover]')
+    expect(recover).to_be_visible()
+    expect(field).to_have_value('')
+    expect(control).to_be_focused()
+
+    if target == 'clipboard':
+        recover.click()
+        expect(field).to_have_value(saved)
+        return
+
+    new_text = "AMRAP 12'\n10 burpees\n15 wall balls"
+    page.keyboard.insert_text(new_text)
+    expect(field).to_have_value(new_text)
+    page.get_by_role('button', name='Organizar a semana').click()
+    expect(page.get_by_role('group', name='De qual dia é este treino?')).to_be_visible()
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
 def test_calendar_change_keeps_separate_weekly_drafts(page: Page, live_server, e2e_owner_credentials):
     _login(page, live_server.url, e2e_owner_credentials)
     page.goto(f'{live_server.url}/operacao/wod/paste/?novo=1')
