@@ -18,6 +18,7 @@ from student_app.application.rm_snapshots import build_student_rm_record_map
 from student_app.application.movement_references import (
     lookup_movement_video_metadata,
 )
+from student_app.application.prescription_labels import _clean_number, _movement_value, build_student_prescription_label
 from student_app.application.results import (
     StudentPrimaryAction,
     StudentDashboardResult,
@@ -44,12 +45,6 @@ WEEKDAY_LABELS = ('Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom')
 FULL_WEEKDAY_LABELS = ('Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo')
 
 
-def _movement_value(movement, field_name):
-    if isinstance(movement, dict):
-        return movement.get(field_name)
-    return getattr(movement, field_name, None)
-
-
 def _format_attendance_status(*, attendance):
     if attendance is None:
         return 'Sem reserva'
@@ -61,44 +56,6 @@ def _format_attendance_status(*, attendance):
     if hasattr(attendance, 'get_status_display'):
         return attendance.get_status_display()
     return dict(AttendanceStatus.choices).get(status, status or 'Sem reserva')
-
-
-def _clean_number(value) -> str:
-    """Número sem zeros à direita e com vírgula decimal ("75.00" -> "75", "9.50" -> "9,5")."""
-    from decimal import Decimal, InvalidOperation
-    try:
-        decimal_value = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        return str(value)
-    if decimal_value == decimal_value.to_integral():
-        return str(int(decimal_value))
-    normalized = format(decimal_value.normalize(), 'f').rstrip('0').rstrip('.')
-    return normalized.replace('.', ',')
-
-
-def build_student_prescription_label(*, movement):
-    bits = []
-    sets = _movement_value(movement, 'sets')
-    reps = _movement_value(movement, 'reps')
-    reps_spec = (_movement_value(movement, 'reps_spec') or '').strip()
-    load_type = _movement_value(movement, 'load_type')
-    load_value = _movement_value(movement, 'load_value')
-    load_spec = (_movement_value(movement, 'load_spec') or '').strip()
-    if sets:
-        bits.append(f'{sets} séries')
-    if reps_spec:
-        bits.append(f'{reps_spec} reps')
-    elif reps:
-        bits.append(f'{reps} reps')
-    if load_spec:
-        bits.append(f'@ {load_spec}')
-    elif load_type == WorkoutLoadType.PERCENTAGE_OF_RM and load_value is not None:
-        bits.append(f'@ {_clean_number(load_value)}% do RM')
-    elif load_type == WorkoutLoadType.FIXED_KG and load_value is not None:
-        bits.append(f'@ {_clean_number(load_value)} kg')
-    elif load_type == WorkoutLoadType.FREE:
-        bits.append('carga livre')
-    return ' · '.join(bits) or 'Sem detalhe de prescrição'
 
 
 def _build_student_block_format_label(block):
@@ -116,8 +73,9 @@ def _build_student_block_format_label(block):
         score_label = score_labels[score_type]
         if score_label.casefold() not in format_spec.casefold():
             parts.append(score_label)
-    if block.get('rounds') and not re.fullmatch(
-        rf"{block['rounds']}\s*(?:x|rounds?|séries)", format_spec, flags=re.IGNORECASE,
+    if block.get('rounds') and not re.search(
+        rf"(?<![\d.,]){block['rounds']}\s*(?:x|rounds?|s[ée]ries?|rds?|sets?|voltas?|rft)\b",
+        format_spec, flags=re.IGNORECASE,
     ):
         parts.append(f"{block['rounds']} rounds")
     if block.get('timecap_min'):

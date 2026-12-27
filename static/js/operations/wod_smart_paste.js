@@ -1,8 +1,12 @@
 /*
-ARQUIVO: comportamentos leves da superficie de Smart Paste semanal.
+ARQUIVO: comportamentos da semana de WOD (Colar, Conferir, Pronto).
 
 POR QUE ELE EXISTE:
-- endurece os campos de semana em dd/mm e oferece um atalho de calendario.
+- abre o editor na própria linha, leva o coach até a dúvida e evita envio duplo.
+
+PONTOS CRITICOS:
+- os dados e as regras ficam no servidor; aqui só há abertura, foco e espera.
+- o HTMX troca #wod-week inteiro: os eventos são delegados no documento.
 */
 
 (function () {
@@ -105,410 +109,233 @@ POR QUE ELE EXISTE:
     }
   }
 
-  function openReviewTarget(targetId) {
-    if (!targetId) return;
-    var reviewTarget = document.getElementById(String(targetId).replace(/^#/, ''));
-    if (!reviewTarget) return;
-    // If target lives inside a <dialog>, open the dialog first
-    var parentDialog = reviewTarget.closest('dialog');
-    if (parentDialog && !parentDialog.open) {
-      showDayDialog(parentDialog);
-    }
-    var parentBlock = reviewTarget.closest('[data-dialog-block]');
-    if (parentBlock) {
-      var parentBody = parentBlock.closest('.smart-paste-day-dialog__body');
-      if (parentBody) {
-        setFocusedBlock(parentBody, parentBlock.dataset.blockFocusId || '');
-      }
-    }
-    if (reviewTarget.tagName === 'DETAILS') {
-      reviewTarget.open = true;
-    }
-    var scrollBody = reviewTarget.closest('.smart-paste-day-dialog__body');
-    if (scrollBody) {
-      scrollBody.scrollTop += reviewTarget.getBoundingClientRect().top - scrollBody.getBoundingClientRect().top - 16;
-    } else {
-      reviewTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    var focusField = reviewTarget.querySelector('input:not([type=hidden]), textarea, select');
-    if (focusField) {
-      window.setTimeout(function () { focusField.focus(); }, 180);
-    }
-  }
+  // ---------- Colar ----------
 
-  function setFocusedBlock(body, focusId) {
-    if (!body || !focusId) return;
-    body.dataset.dialogMode = 'focused';
-    body.dataset.focusedBlockId = focusId;
-    var activeBlock = null;
-    body.querySelectorAll('[data-dialog-block]').forEach(function (block) {
-      var isActive = block.dataset.blockFocusId === focusId;
-      if (isActive) activeBlock = block;
-      block.classList.toggle('is-active', isActive);
-      block.classList.toggle('is-hidden', !isActive);
-      var surface = block.querySelector('[data-action="focus-block"]');
-      var detail = block.querySelector('.smart-paste-block-detail');
-      if (surface) surface.setAttribute('aria-expanded', isActive ? 'true' : 'false');
-      if (detail) detail.hidden = !isActive;
-    });
-    if (activeBlock) {
-      body.scrollTop += activeBlock.getBoundingClientRect().top - body.getBoundingClientRect().top;
-    }
-  }
-
-  function restoreDayDialog(dialog) {
-    var owner = dialog._smartPasteOwner;
-    var returnFocus = dialog._smartPasteReturnFocus;
-    dialog._smartPasteOwner = null;
-    dialog._smartPasteReturnFocus = null;
-    if (!owner) return;
-    if (owner.isConnected) owner.appendChild(dialog);
-    else dialog.remove();
-    if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
-      window.requestAnimationFrame(function () {
-        if (returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
-      });
-    }
-  }
-
-  function showDayDialog(dialog) {
-    if (!dialog || typeof dialog.showModal !== 'function' || dialog.open) return;
-    // Safari can anchor a modal inside the blurred preview card to its scroll
-    // position. Put it directly under body while it is in the top layer.
-    var owner = dialog.closest('[data-smart-paste-preview-panel], [data-smart-paste-projection-panel]');
-    var activeElement = document.activeElement;
-    dialog._smartPasteReturnFocus = activeElement && activeElement !== document.body && !dialog.contains(activeElement)
-      ? activeElement
-      : owner && owner.querySelector('[data-action="open-week-dialog"], [data-action="open-day-dialog"]');
-    if (owner) {
-      dialog._smartPasteOwner = owner;
-      document.body.appendChild(dialog);
-    }
-    dialog.showModal();
-  }
-
-  function clearFocusedBlock(body) {
-    if (!body) return;
-    body.dataset.dialogMode = 'overview';
-    delete body.dataset.focusedBlockId;
-    body.querySelectorAll('[data-dialog-block]').forEach(function (block) {
-      block.classList.remove('is-active');
-      block.classList.remove('is-hidden');
-      var surface = block.querySelector('[data-action="focus-block"]');
-      var detail = block.querySelector('.smart-paste-block-detail');
-      if (surface) surface.setAttribute('aria-expanded', 'false');
-      if (detail) {
-        detail.hidden = true;
-        detail.querySelectorAll('details').forEach(function (disclosure) {
-          disclosure.open = false;
-        });
-      }
-    });
-    body.scrollTop = 0;
-  }
-
-  function bindReviewQueue(scope) {
-    if (!scope) return;
-    var previewPanel = scope.matches('[data-smart-paste-preview-panel]') ? scope : scope.querySelector('[data-smart-paste-preview-panel]');
-    if (previewPanel) {
-      var autoOpenTarget = previewPanel.dataset.smartPasteAutoOpenTarget || '';
-      if (autoOpenTarget) {
-        openReviewTarget(autoOpenTarget);
-      }
-    }
-  }
-
-  function bindDayDialogs(scope) {
-    if (!scope) return;
-    scope.querySelectorAll('[data-action="open-day-dialog"]').forEach(function (btn) {
-      if (btn.dataset.dayDialogBound === 'true') return;
-      btn.dataset.dayDialogBound = 'true';
-      btn.addEventListener('click', function () {
-        var targetId = btn.dataset.target;
-        if (!targetId) return;
-        var dialog = document.getElementById(targetId);
-        if (dialog && typeof dialog.showModal === 'function') {
-          var body = dialog.querySelector('.smart-paste-day-dialog__body');
-          if (body) clearFocusedBlock(body);
-          showDayDialog(dialog);
-        }
-      });
-    });
-    scope.querySelectorAll('[data-action="close-dialog"]').forEach(function (btn) {
-      if (btn.dataset.closeDialogBound === 'true') return;
-      btn.dataset.closeDialogBound = 'true';
-      btn.addEventListener('click', function () {
-        var dialog = btn.closest('dialog');
-        if (dialog) {
-          var body = dialog.querySelector('.smart-paste-day-dialog__body');
-          if (body) clearFocusedBlock(body);
-          dialog.close();
-        }
-      });
-    });
-    scope.querySelectorAll('[data-action="focus-block"]').forEach(function (btn) {
-      if (btn.dataset.focusBlockBound === 'true') return;
-      btn.dataset.focusBlockBound = 'true';
-      btn.addEventListener('click', function () {
-        var body = btn.closest('.smart-paste-day-dialog__body');
-        var focusId = btn.dataset.target || '';
-        setFocusedBlock(body, focusId);
-      });
-    });
-    scope.querySelectorAll('[data-action="unfocus-block"]').forEach(function (btn) {
-      if (btn.dataset.unfocusBlockBound === 'true') return;
-      btn.dataset.unfocusBlockBound = 'true';
-      btn.addEventListener('click', function () {
-        var body = btn.closest('.smart-paste-day-dialog__body');
-        clearFocusedBlock(body);
-      });
-    });
-    // Close dialog on backdrop click
-    scope.querySelectorAll('.smart-paste-day-dialog').forEach(function (dialog) {
-      if (dialog.dataset.backdropBound === 'true') return;
-      dialog.dataset.backdropBound = 'true';
-      dialog.addEventListener('close', function () { restoreDayDialog(dialog); });
-      dialog.addEventListener('click', function (e) {
-        if (e.target === dialog) {
-          var body = dialog.querySelector('.smart-paste-day-dialog__body');
-          if (body) clearFocusedBlock(body);
-          dialog.close();
-        }
-      });
-    });
-  }
-
-  function bindProjectionDialog(scope) {
-    if (!scope) return;
-    var panel = scope.matches('[data-smart-paste-projection-panel]')
-      ? scope
-      : scope.querySelector('[data-smart-paste-projection-panel]');
-    if (!panel) return;
-    var dialog = panel.querySelector('.smart-paste-week-dialog');
-    if (!dialog) return;
-    var weekdayButtons = Array.from(dialog.querySelectorAll('[data-weekday-filter]'));
-    var weekdayCards = Array.from(dialog.querySelectorAll('[data-weekday-index]'));
-    var emptyWeekdayState = dialog.querySelector('[data-weekday-filter-empty]');
-    weekdayButtons.forEach(function (button) {
-      if (button.dataset.weekdayFilterBound === 'true') return;
-      button.dataset.weekdayFilterBound = 'true';
-      button.addEventListener('click', function () {
-        var selectedWeekday = button.dataset.weekdayFilter;
-        var visibleCards = 0;
-        weekdayButtons.forEach(function (candidate) {
-          var active = candidate === button;
-          candidate.classList.toggle('is-active', active);
-          candidate.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
-        weekdayCards.forEach(function (card) {
-          var visible = selectedWeekday === 'all' || card.dataset.weekdayIndex === selectedWeekday;
-          card.hidden = !visible;
-          if (visible) visibleCards += 1;
-        });
-        if (emptyWeekdayState) emptyWeekdayState.hidden = selectedWeekday === 'all' || visibleCards > 0;
-      });
-    });
-    var unlinkedAck = dialog.querySelector('[data-action="acknowledge-unlinked-movements"]');
-    var distributeButton = dialog.querySelector('[data-action="distribute-week"]');
-    if (unlinkedAck && distributeButton && distributeButton.dataset.ackBound !== 'true') {
-      distributeButton.dataset.ackBound = 'true';
-      function syncDistributionAcknowledgement() {
-        var allowed = distributeButton.dataset.eligible === 'true' && unlinkedAck.checked;
-        distributeButton.disabled = !allowed;
-        if (allowed) distributeButton.removeAttribute('aria-disabled');
-        else distributeButton.setAttribute('aria-disabled', 'true');
-      }
-      unlinkedAck.addEventListener('change', syncDistributionAcknowledgement);
-      syncDistributionAcknowledgement();
-    }
-
-    function closeDialog() {
-      if (dialog.open) dialog.close();
-    }
-
-    panel.querySelectorAll('[data-action="open-week-dialog"]').forEach(function (button) {
-      if (button.dataset.weekDialogBound === 'true') return;
-      button.dataset.weekDialogBound = 'true';
-      button.addEventListener('click', function () { showDayDialog(dialog); });
-    });
-    dialog.querySelectorAll('[data-action="close-week-dialog"]').forEach(function (button) {
-      if (button.dataset.weekDialogBound === 'true') return;
-      button.dataset.weekDialogBound = 'true';
-      button.addEventListener('click', closeDialog);
-    });
-    if (dialog.dataset.weekDialogBound !== 'true') {
-      dialog.dataset.weekDialogBound = 'true';
-      dialog.addEventListener('close', function () { restoreDayDialog(dialog); });
-      dialog.addEventListener('click', function (event) {
-        if (event.target === dialog) closeDialog();
-      });
-    }
-    if (dialog.dataset.autoOpen === 'true') {
-      dialog.dataset.autoOpen = 'false';
-      showDayDialog(dialog);
-    }
-  }
-
-  function bindConfirmationSourceGuard() {
-    var sourceField = root.querySelector('.smart-paste-form textarea[name="source_text"]');
-    var weekField = root.querySelector('.smart-paste-form [name="week_start"]');
-    var labelField = root.querySelector('.smart-paste-form [name="label"]');
-    var programField = root.querySelector('.smart-paste-form [name="workout_program"]');
-    if (!sourceField) return;
-    root.querySelectorAll('form.smart-paste-confirm-form').forEach(function (form) {
-      if (form.dataset.sourceGuardBound === 'true') return;
-      var confirmedSource = form.querySelector('input[name="source_text"]');
-      var confirmedWeek = form.querySelector('input[name="week_start"]');
-      var confirmedLabel = form.querySelector('input[name="label"]');
-      var confirmedProgram = form.querySelector('input[name="workout_program"]');
-      var notice = form.querySelector('[data-smart-paste-stale-source-notice]');
-      if (!confirmedSource || !notice) return;
-      var buttons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"]'));
-      buttons.forEach(function (button) {
-        button.dataset.sourceGuardBaseDisabled = button.disabled ? 'true' : 'false';
-      });
-
-      function normalizeWeek(value) {
-        var match = String(value || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-        return match ? pad(match[1]) + '/' + pad(match[2]) + '/' + match[3] : String(value || '').trim();
-      }
-
-      function syncState() {
-        var stale = sourceField.value !== confirmedSource.value;
-        if (weekField && confirmedWeek) {
-          stale = stale || normalizeWeek(weekField.value) !== normalizeWeek(confirmedWeek.value);
-        }
-        if (labelField && confirmedLabel) {
-          stale = stale || labelField.value !== confirmedLabel.value;
-        }
-        if (programField && confirmedProgram) {
-          stale = stale || programField.value !== confirmedProgram.value;
-        }
-        notice.hidden = !stale;
-        buttons.forEach(function (button) {
-          button.disabled = stale || button.dataset.sourceGuardBaseDisabled === 'true';
-          if (button.disabled) button.setAttribute('aria-disabled', 'true');
-          else button.removeAttribute('aria-disabled');
-        });
-        return stale;
-      }
-
-      sourceField.addEventListener('input', syncState);
-      if (weekField) weekField.addEventListener('input', syncState);
-      if (weekField) weekField.addEventListener('change', syncState);
-      if (labelField) labelField.addEventListener('input', syncState);
-      if (programField) programField.addEventListener('change', syncState);
-      form.addEventListener('submit', function (event) {
-        if (!syncState()) return;
-        event.preventDefault();
-        sourceField.focus();
-        notice.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
-      form.dataset.sourceGuardBound = 'true';
-      syncState();
-    });
-  }
-
-  function bindComposer() {
-    var form = root.querySelector('form.smart-paste-form');
-    if (!form) return;
+  function bindClipboard(form) {
     var field = form.querySelector('[name="source_text"]');
-    var pasteButton = form.querySelector('[data-smart-paste-clipboard]');
-    var pasteStatus = form.querySelector('[data-smart-paste-clipboard-status]');
-    var submitButton = form.querySelector('button[type="submit"]');
-    var progress = form.querySelector('[data-smart-paste-processing]');
+    var button = form.querySelector('[data-smart-paste-clipboard]');
+    var status = form.querySelector('[data-smart-paste-clipboard-status]');
+    if (!field || !button || !status) return;
+    var manualHint = 'Cole direto no campo: toque e segure e escolha Colar, ou use o atalho do teclado.';
 
-    function pasteMessage(message) {
-      pasteStatus.textContent = message;
-      pasteStatus.hidden = false;
+    function say(message) {
+      status.textContent = message;
+      status.hidden = false;
     }
 
-    pasteButton.addEventListener('click', async function () {
-      var manualHint = 'Cole diretamente no campo: toque e segure e escolha Colar, ou use o atalho de colar do teclado.';
+    button.addEventListener('click', async function () {
       if (!navigator.clipboard || !navigator.clipboard.readText) {
         field.focus();
-        pasteMessage(manualHint);
+        say(manualHint);
         return;
       }
       var previousValue = field.value;
       var start = field.selectionStart;
       var end = field.selectionEnd;
-      pasteButton.disabled = true;
+      button.disabled = true;
       try {
         var text = await navigator.clipboard.readText();
         if (!text.trim()) {
-          pasteMessage('A área de transferência está vazia. Copie o treino e tente novamente.');
-          return;
+          say('Não há texto copiado. Copie o treino e tente de novo.');
+        } else if (field.value !== previousValue) {
+          say(manualHint);
+        } else {
+          field.focus();
+          field.setRangeText(text, start, end, 'end');
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          status.hidden = true;
         }
-        if (field.value !== previousValue) {
-          pasteMessage(manualHint);
-          return;
-        }
-        field.focus();
-        field.setRangeText(text, start, end, 'end');
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-        pasteMessage('Texto colado. Confira a modalidade e toque em Organizar meu treino.');
       } catch (_) {
         field.focus();
-        pasteMessage(manualHint);
+        say(manualHint);
       } finally {
-        pasteButton.disabled = false;
+        button.disabled = false;
       }
-    });
-
-    form.addEventListener('submit', function (event) {
-      if (event.defaultPrevented) return;
-      if (form.getAttribute('aria-busy') === 'true') {
-        event.preventDefault();
-        return;
-      }
-      form.setAttribute('aria-busy', 'true');
-      submitButton.disabled = true;
-      submitButton.textContent = 'Organizando…';
-      progress.hidden = false;
-    });
-    window.addEventListener('pageshow', function () {
-      form.removeAttribute('aria-busy');
-      submitButton.disabled = false;
-      submitButton.textContent = 'Organizar meu treino';
-      progress.hidden = true;
     });
   }
 
-  function initializeScope(scope) {
-    if (!scope) return;
-    scope.querySelectorAll('[data-smart-date-input]').forEach(bindSmartDateField);
-    bindDayDialogs(scope);
-    bindProjectionDialog(scope);
-    bindReviewQueue(scope);
-    bindConfirmationSourceGuard();
+  // ---------- Conferir ----------
+
+  var editedLine = '';
+
+  function markPending(form, pending) {
+    form.toggleAttribute('data-pending-edit', pending);
+    var send = root.querySelector('#wod-send-form button[type="submit"]');
+    if (!send) return;
+    var note = send.closest('.wod-week__bar').querySelector('p');
+    if (pending && !send.disabled) {
+      note.dataset.originalNote = note.textContent;
+      note.setAttribute('role', 'status');
+      note.textContent = 'Salve ou cancele a edição da linha antes de enviar.';
+      send.disabled = true;
+    } else if (!pending && note.hasAttribute('data-original-note')) {
+      note.textContent = note.dataset.originalNote;
+      note.removeAttribute('role');
+      delete note.dataset.originalNote;
+      send.disabled = false;
+    }
+  }
+
+  function pendingEditor() {
+    return root.querySelector('.wod-line-editor[data-pending-edit]');
+  }
+
+  function closeEditor() {
+    var form = root.querySelector('.wod-line-editor');
+    if (!form) return;
+    var line = form.closest('[data-wod-line]');
+    markPending(form, false);
+    form.remove();
+    line.querySelectorAll('[data-wod-line-hidden]').forEach(function (item) {
+      item.hidden = false;
+      item.removeAttribute('data-wod-line-hidden');
+    });
+    return line;
+  }
+
+  function openEditor(line) {
+    closeEditor();
+    var form = document.getElementById('wod-line-editor').content.firstElementChild.cloneNode(true);
+    var position = line.dataset.wodLine.split('-');
+    ['day_index', 'block_index', 'movement_index'].forEach(function (name, index) {
+      form.querySelector('[name=' + name + ']').value = position[index];
+    });
+    var text = form.querySelector('[name=movement_label_raw]');
+    var exercise = form.querySelector('[name=movement_slug]');
+    text.value = line.dataset.text;
+    exercise.value = line.dataset.slug;
+    var chosenByCoach = false;
+    exercise.addEventListener('change', function () { chosenByCoach = true; });
+    // Trocar "lunges" por "burpees" sem tocar no exercício manteria o vídeo
+    // antigo: o servidor reconhece de novo pelo texto.
+    text.addEventListener('input', function () {
+      if (!chosenByCoach) exercise.value = text.value === line.dataset.text ? line.dataset.slug : '';
+    });
+    function updatePending() {
+      markPending(form, text.value !== line.dataset.text || exercise.value !== line.dataset.slug);
+    }
+    text.addEventListener('input', updatePending);
+    exercise.addEventListener('change', updatePending);
+    Array.from(line.children).forEach(function (item) {
+      if (item.hidden) return;
+      item.hidden = true;
+      item.setAttribute('data-wod-line-hidden', '');
+    });
+    line.appendChild(form);
+    if (window.htmx) window.htmx.process(form);
+    // Numa dúvida, o que falta é o exercício; nas outras linhas, o texto.
+    (line.dataset.slug ? text : exercise).focus({ preventScroll: true });
+    // Salvar e Cancelar precisam aparecer inteiros acima da barra de ação,
+    // que muda de altura conforme o aviso.
+    var bar = root.querySelector('.wod-week__bar');
+    if (bar) document.documentElement.style.scrollPaddingBottom = (bar.offsetHeight + 16) + 'px';
+    form.scrollIntoView({ block: 'nearest' });
+  }
+
+  function focusLine(line) {
+    var target = line && (line.querySelector('[data-wod-line-open]') || line);
+    if (target) target.focus({ preventScroll: true });
   }
 
   document.addEventListener('click', function (event) {
-    var button = event.target.closest('[data-action="use-custom-movement"]');
-    if (!button || (!root.contains(button) && !button.closest('dialog.smart-paste-day-dialog'))) return;
-    var form = button.closest('form');
-    var slugField = form && form.querySelector('[name="movement_slug"]');
-    if (!slugField) return;
-    slugField.value = 'custom';
-    slugField.dispatchEvent(new Event('input', { bubbles: true }));
-    button.textContent = 'Nome original será mantido';
-    button.setAttribute('aria-pressed', 'true');
+    if (!root.contains(event.target)) return;
+    var pending = pendingEditor();
+    if (pending && !pending.contains(event.target) && event.target.closest('a, button')) {
+      if (!window.confirm('Descartar a alteração que ainda não foi salva nesta linha?')) {
+        event.preventDefault();
+        pending.querySelector('[name=movement_label_raw]').focus();
+        return;
+      }
+      closeEditor();
+    }
+    var opener = event.target.closest('[data-wod-line-open]');
+    if (opener) {
+      openEditor(opener.closest('[data-wod-line]'));
+      return;
+    }
+    if (event.target.closest('[data-wod-line-cancel]')) {
+      focusLine(closeEditor());
+      return;
+    }
+    var firstDoubt = event.target.closest('[data-wod-first-doubt]');
+    var doubt = firstDoubt && document.querySelector(firstDoubt.getAttribute('href'));
+    if (doubt) {
+      event.preventDefault();
+      doubt.scrollIntoView({ block: 'center' });
+      doubt.focus({ preventScroll: true });
+    }
   });
 
-  bindComposer();
-  initializeScope(root);
-
-  document.body.addEventListener('htmx:beforeSwap', function (event) {
-    if (!event.detail || !event.detail.target || !event.detail.target.matches('[data-smart-paste-preview-panel], [data-smart-paste-projection-panel]')) return;
-    document.querySelectorAll('dialog.smart-paste-day-dialog, dialog.smart-paste-week-dialog').forEach(function (dialog) {
-      if (!dialog._smartPasteOwner) return;
-      if (dialog.open) dialog.close();
-      restoreDayDialog(dialog);
-    });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && event.target.closest && event.target.closest('.wod-line-editor')) {
+      focusLine(closeEditor());
+    }
   });
 
-  document.body.addEventListener('htmx:afterSwap', function (event) {
-    initializeScope(event.target);
+  // ---------- Espera e troca de tela ----------
+
+  function busyButton(form) {
+    return form.querySelector('button[data-busy-label]');
+  }
+
+  function setBusy(form, busy) {
+    var button = busyButton(form);
+    if (!button) return;
+    if (!button.dataset.idleLabel) button.dataset.idleLabel = button.textContent;
+    button.disabled = busy;
+    button.textContent = busy ? button.dataset.busyLabel : button.dataset.idleLabel;
+  }
+
+  document.body.addEventListener('htmx:beforeRequest', function (event) {
+    var form = event.target;
+    if (!root.contains(form) || form.tagName !== 'FORM') return;
+    var pending = pendingEditor();
+    if (pending && pending !== form) {
+      event.preventDefault();
+      pending.querySelector('[name=movement_label_raw]').focus();
+      return;
+    }
+    var line = form.closest('[data-wod-line]');
+    editedLine = line ? line.dataset.wodLine : '';
+    if (form.matches('.smart-paste-form')) root.querySelector('#wod-composer-alert').textContent = '';
+    setBusy(form, true);
   });
+
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    var form = event.target;
+    if (!form || form.tagName !== 'FORM' || !root.contains(form)) return;
+    var navigating = event.detail.xhr && event.detail.xhr.getResponseHeader('HX-Redirect');
+    if (!navigating) setBusy(form, false);
+    if (!event.detail.successful) {
+      var alertBox = form.matches('.smart-paste-form') && root.querySelector('#wod-composer-alert');
+      var message = 'Não consegui falar com o servidor. Nada foi perdido; tente de novo.';
+      if (alertBox) {
+        alertBox.innerHTML = '<p class="wod-week__alert" role="alert"></p>';
+        alertBox.firstChild.textContent = message;
+      } else {
+        window.alert(message);
+      }
+    }
+  });
+
+  document.body.addEventListener('htmx:afterSettle', function (event) {
+    if (!event.target.matches || !event.target.matches('#wod-week')) return;
+    var alertBox = root.querySelector('.wod-week__alert');
+    if (alertBox) {
+      alertBox.setAttribute('tabindex', '-1');
+      alertBox.scrollIntoView({ block: 'center' });
+      alertBox.focus({ preventScroll: true });
+    } else if (editedLine) {
+      focusLine(root.querySelector('[data-wod-line="' + editedLine + '"]'));
+    }
+    editedLine = '';
+  });
+
+  // Voltar do navegador pode restaurar a página com o botão ainda em espera.
+  window.addEventListener('pageshow', function () {
+    root.querySelectorAll('form').forEach(function (form) { setBusy(form, false); });
+  });
+
+  root.querySelectorAll('[data-smart-date-input]').forEach(bindSmartDateField);
+  root.querySelectorAll('form.smart-paste-form').forEach(bindClipboard);
 })();

@@ -143,7 +143,7 @@
       if (clearField) field.value = '';
       if (recover) recover.hidden = true;
       if (discard) discard.hidden = true;
-      if (!scope) { setStatus('Escolha uma segunda-feira e um programa para salvar.'); return; }
+      if (!scope) { setStatus('Escolha a modalidade e a semana para o texto ficar salvo.'); return; }
       setStatus('Procurando rascunho salvo…');
       request('GET', scope).then(function (result) {
         if (result.status !== 200 || !result.body.ok) throw new Error(result.body.reason || 'Não foi possível recuperar o rascunho.');

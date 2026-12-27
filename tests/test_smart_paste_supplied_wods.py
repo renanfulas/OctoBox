@@ -5,9 +5,9 @@ import os
 import pytest
 from unittest.mock import patch
 
-from operations.services.wod_paste_freeform_parser import _freeform_should_take_over, parse_weekly_wod_freeform
-from operations.services.wod_paste_parser import load_wod_movement_dictionary, parse_weekly_wod_text
+from operations.services.wod_paste_parser import load_wod_movement_dictionary
 from operations.services.wod_slug_resolver import apply_llm_slug_resolution
+from operations.services.wod_week_reader import parse_weekly_wod_text
 
 
 SUPPLIED_WODS = [
@@ -225,9 +225,6 @@ Sled pull""",
 def test_coach_supplied_wod_is_parsed_without_losing_the_day_or_all_movements(case_name, source_text):
     """Each real-world paste produces a usable day for dictionary/Haiku/review processing."""
     parsed = parse_weekly_wod_text(source_text)
-    freeform = parse_weekly_wod_freeform(source_text)
-    if _freeform_should_take_over(parsed, freeform):
-        parsed = freeform
 
     assert len(parsed["days"]) == 1, case_name
     blocks = parsed["days"][0]["blocks"]
