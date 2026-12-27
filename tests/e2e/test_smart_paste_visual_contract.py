@@ -474,6 +474,84 @@ def test_weekly_draft_survives_initial_program_selection_and_reload(page: Page, 
     expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho recuperado do servidor', timeout=10_000)
 
 
+def _hold_weekly_draft(page, live_server, e2e_owner_credentials):
+    """Segura a resposta inicial de um rascunho real até o ponto de interação do teste."""
+    _login(page, live_server.url, e2e_owner_credentials)
+    page.goto(f'{live_server.url}/operacao/wod/paste/?novo=1')
+    field = page.locator('[name=source_text]')
+    program = page.locator('[name=workout_program]')
+    saved = 'Terça\nWOD\n10 burpees'
+    program.select_option(label='CrossFit')
+    field.fill(saved)
+    expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho salvo no servidor')
+
+    page.reload()
+    pending = []
+
+    def hold_draft(route):
+        if route.request.method == 'GET':
+            pending.append(route)
+        else:
+            route.continue_()
+
+    page.route('**/operacao/wod/rascunho/**', hold_draft)
+    with page.expect_request(lambda req: '/operacao/wod/rascunho/' in req.url and req.method == 'GET'):
+        program.select_option(label='CrossFit')
+
+    def release_draft():
+        # O evento de request pode ser observado antes do callback de rota.
+        assert len(pending) == 1
+        pending[0].continue_()
+
+    return field, saved, release_draft
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('target', ['field', 'clipboard'])
+def test_late_weekly_draft_waits_for_explicit_recovery(page: Page, live_server, e2e_owner_credentials, target):
+    page.set_viewport_size({'width': 390, 'height': 844})
+    field, saved, release_draft = _hold_weekly_draft(page, live_server, e2e_owner_credentials)
+    control = field if target == 'field' else page.locator('[data-smart-paste-clipboard]')
+    control.focus()
+    release_draft()
+    recover = page.locator('[data-wod-draft-recover]')
+    expect(recover).to_be_visible()
+    expect(field).to_have_value('')
+    expect(control).to_be_focused()
+
+    if target == 'clipboard':
+        recover.click()
+        expect(field).to_have_value(saved)
+        return
+
+    new_text = "AMRAP 12'\n10 burpees\n15 wall balls"
+    page.keyboard.insert_text(new_text)
+    expect(field).to_have_value(new_text)
+    page.get_by_role('button', name='Organizar a semana').click()
+    expect(page.get_by_role('group', name='De qual dia é este treino?')).to_be_visible()
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+def test_late_weekly_save_does_not_move_organize_button_during_click(page: Page, live_server, e2e_owner_credentials):
+    page.set_viewport_size({'width': 1366, 'height': 768})
+    field, _, release_draft = _hold_weekly_draft(page, live_server, e2e_owner_credentials)
+    field.fill("AMRAP 12'\n10 burpees\n15 wall balls")
+    organize = page.get_by_role('button', name='Organizar a semana')
+    organize.scroll_into_view_if_needed()
+    box = organize.bounding_box()
+    # O salvamento termina entre pressionar e soltar na parte superior do botão.
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 4)
+    page.mouse.down()
+    try:
+        release_draft()
+        expect(page.locator('[data-wod-draft-status]')).to_contain_text('Rascunho salvo no servidor')
+    finally:
+        page.mouse.up()
+    expect(page.get_by_role('group', name='De qual dia é este treino?')).to_be_visible()
+
+
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
 def test_calendar_change_keeps_separate_weekly_drafts(page: Page, live_server, e2e_owner_credentials):

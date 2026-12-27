@@ -249,6 +249,7 @@ def test_daily_draft_can_be_edited_after_recovering_a_conflict(
         other_source.blur()
         expect(other.locator('[data-wod-draft-status]')).to_contain_text('Rascunho salvo no servidor')
 
+        page.bring_to_front()
         source.fill('Edição concorrente na primeira aba')
         source.blur()
         recover = page.locator('[data-wod-draft-recover]')

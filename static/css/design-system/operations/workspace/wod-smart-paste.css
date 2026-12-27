@@ -244,6 +244,8 @@ a.wod-week__link {
 
 .wod-paste__source-head,
 .wod-paste__draft {
+    /* Mantém a altura dos controles mesmo enquanto o rascunho carrega. */
+    min-height: 44px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
