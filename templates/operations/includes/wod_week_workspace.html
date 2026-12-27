@@ -1,0 +1,21 @@
+{% comment %}
+INCLUDE: as três etapas da semana de WOD. A página inteira e as respostas HTMX
+usam este mesmo arquivo, então as duas nunca mostram estados diferentes.
+{% endcomment %}
+<div class="wod-week" id="wod-week" data-wod-week data-step="{{ week.step }}">
+    <ol class="wod-week__steps" aria-label="Etapas">
+        {% for item in week.steps %}
+        <li{% if item.is_current %} aria-current="step"{% endif %}><span aria-hidden="true">{{ item.number }}.</span> {{ item.label }}</li>
+        {% endfor %}
+    </ol>
+    {% if week_alert and request.headers.hx_request %}
+    {% include "operations/includes/wod_week_alert.html" with message=week_alert only %}
+    {% endif %}
+    {% if week.step == 'colar' %}
+    {% include "operations/includes/wod_week_paste.html" %}
+    {% elif week.step == 'conferir' %}
+    {% include "operations/includes/wod_week_review.html" %}
+    {% else %}
+    {% include "operations/includes/wod_week_done.html" %}
+    {% endif %}
+</div>

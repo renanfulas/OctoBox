@@ -44,12 +44,21 @@ Manter esse caminho por compatibilidade enquanto clientes legados o usarem. Muda
 ## Plano semanal e projeção
 
 1. Smart Paste salva texto original e payload estruturado no `WeeklyWodPlan`; erros de parsing bloqueiam a confirmação, e itens podem ser revisados antes dela. Normalizador externo é opcional; sua falha não deve confirmar conteúdo incompleto.
+   - Um leitor só, `parse_weekly_wod_text` em [wod_week_reader.py](../../operations/services/wod_week_reader.py), lê texto com e sem títulos de bloco, na ordem escrita. Mudou o título, o nível (RX/Scaled) ou o formato depois de exercícios, abre outro bloco.
+   - Exercício que não casa com segurança com o [dicionário](wod-movement-dictionary.md) fica sem `movement_slug` e vira pergunta; nunca é trocado por um parecido.
+   - Linha com treino fora de um dia bloqueia. Título antes do primeiro dia vai para `left_out`, e "Dia 1, Dia 2" vira Segunda, Terça com registro em `numbered_days`; os dois aparecem em Conferir.
+   - Texto sem nenhum dia não chama o normalizador: a tela pergunta o dia, e a resposta (`assumed_weekday`) entra no começo do `source_text`.
+   - Na mesma semana e modalidade, uma nova colagem corrige apenas os dias que ela contém. Se a combinação apagar outro dia ou exceder o limite, a tela mantém o plano anterior e avisa o coach. Em “Editar o texto”, o coach pode substituir toda a semana.
+   - Com uma linha alterada, o coach precisa salvar ou cancelar antes de enviar. A carga escrita na linha tem prioridade. Ao removê-la, vale o percentual atual do bloco, se houver. A reorganização preserva a correção e recalcula o percentual herdado.
+   - O salvamento automático usa a segunda-feira exibida depois do ajuste do calendário. Cada combinação de semana e modalidade tem seu próprio rascunho.
 2. `save_weekly_plan_revision()` atualiza apenas se `revision` ainda for a esperada e incrementa o contador no mesmo `UPDATE`. Conflito entre abas é apresentado como revisão desatualizada. A view também valida versão enviada para revisão/confirmação.
-3. `confirm_plan` confirma o plano. `confirm_and_project` prepara e mostra uma prévia da semana, mas ainda não distribui. Prévia e gravação da projeção são ações posteriores separadas.
-4. A UI exige plano `confirmed`, autor correspondente, semana/tipos selecionados e token assinado da prévia. O token liga ator, plano, semana, tipos, UUID de intenção e fingerprint dos destinos/política.
-5. Ao distribuir, o serviço trava plano, programa, estrutura, aulas e WODs existentes; recompõe preview/fingerprint e recusa estado stale. A rota Smart Paste passa explicitamente `exclude_completed=True`: aulas canceladas, concluídas, sem dia no plano ou com WOD existente são ignoradas; só entradas `ready` criam `SessionWorkout`. Se houver movimentos sem compatibilidade validada ou vídeo de referência, o POST também exige o aceite explícito da UI.
+3. A tela tem três etapas: Colar, Conferir e Pronto. Conferir mostra a semana e as aulas de destino sem gravar nada; o envio (`create_projection`) aceita plano `draft` e o confirma na mesma transação. `confirm_plan` e `confirm_and_project` continuam aceitos no servidor, sem botão na tela.
+4. O envio exige autor correspondente, semana/tipos selecionados, nenhuma dúvida aberta e token assinado da conferência. O token liga ator, plano, semana, tipos, UUID de intenção e fingerprint dos destinos/política.
+5. Ao distribuir, o serviço trava plano, programa, estrutura, aulas e WODs existentes; recompõe preview/fingerprint e recusa estado stale. A rota Smart Paste passa explicitamente `exclude_completed=True`: aulas canceladas, concluídas, sem dia no plano ou com WOD existente são ignoradas; só entradas `ready` criam `SessionWorkout`. Se houver movimentos sem compatibilidade validada ou vídeo de referência, o POST também exige `acknowledge_unlinked_movements`; a tela lista esses exercícios acima do botão Enviar, que leva o aceite.
 6. `ReplicationBatch.idempotency_key` é único. Replay da mesma chave e requisição/autor devolve o lote anterior; chave de outro autor ou com fingerprint incompatível é recusada. Depois do commit, a view monta uma prévia pós-escrita para não apresentar o mesmo destino como novamente pronto.
-7. Undo semanal atua no `ReplicationBatch` escolhido pelo plano carregado pelo autor, não no undo cache diário.
+7. Desfazer atua no `ReplicationBatch` do plano carregado pelo autor, não no cache diário. Só vale por 24 horas, enquanto todos os WODs do envio estão em `draft`/`pending_approval` e nenhum foi editado na aula; remove os WODs, audita e devolve o plano a `draft` com as correções.
+8. Reenviar (`resend_week`, a semana ou um dia) troca só aulas cujo conteúdo mudou, sobe a versão do WOD e o devolve à aprovação. Preserva WOD editado na aula, WOD de outra origem e aula concluída/cancelada; aula nova sem WOD recebe o treino. `structured_payload.delivered_version` é o que distingue entrega de edição manual.
+9. Aprovar pela etapa Pronto (`approve_delivery`) exige Manager/Owner e usa o lote não sensível: mudança sensível em WOD já publicado continua sendo aprovada uma a uma em Aprovações.
 
 Implementação: [workout_board_views.py](../../operations/workout_board_views.py), [wod_weekly_revision.py](../../operations/services/wod_weekly_revision.py), [wod_projection.py](../../operations/services/wod_projection.py) e modelos `WeeklyWodPlan`, `ReplicationBatch` e `SessionWorkout` em [student_app/models.py](../../student_app/models.py).
 
@@ -67,8 +76,9 @@ resultados e limites desta entrega. O [corpus](../testing/wod-input-contract-cor
 define expectativas; não implica execução integral de cada cenário.
 
 - Diário: `tests/test_wod_day_apply_flow.py`, `tests/test_wod_apply_intents.py`.
-- Semanal e concorrência: `tests/test_wod_projection.py`, `tests/test_wod_projection_concurrency.py`, `tests/test_wod_confirmation_concurrency.py`.
-- Parser, revisão e ACL: `tests/test_workout_smart_paste.py`.
+- Semanal e concorrência: `tests/test_wod_projection.py`, `tests/test_wod_projection_concurrency.py`, `tests/test_wod_confirmation_concurrency.py`, `tests/test_wod_week_delivery.py`, `tests/e2e/test_wod_week_flow_e2e.py`.
+- Leitura do texto: `tests/test_wod_real_texts.py`, `tests/test_wod_paste_parser.py`, `tests/test_workout_smart_paste_freeform.py`.
+- Revisão e ACL: `tests/test_workout_smart_paste.py`.
 - Recuperação e isolamento de draft: `tests/test_wod_confirmation_concurrency.py`.
 
 P02 acrescenta testes de browser e workflow Chromium/WebKit. Piloto com coaches,

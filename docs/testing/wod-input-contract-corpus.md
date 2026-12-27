@@ -115,6 +115,10 @@ Esperado: só segunda e quinta têm programação; os outros dias não recebem W
 
 Evidência focal (23/10/2026): `WodPasteParserTests.test_w06_keeps_only_explicit_weekdays_and_does_not_infer_missing_days` e `WorkoutSmartPasteFlowTests.test_w06_weekly_contract_persists_only_explicit_weekdays` garantem apenas weekdays 0/3, AMRAP e EMOM preservados, sem provider; a regressão de duplicidade `test_duplicate_weekday_remains_editable_and_cannot_be_confirmed` mantém ambas as seções visíveis e impede confirmação. Parser 6/6; os dois fluxos HTTP passaram 2/2 em PostgreSQL descartável com migrations reais. O ensaio achou e corrigiu dois perdas de semântica no caminho freeform: aliases com hífen e cabeçalhos `WOD EMOM/AMRAP N min`.
 
+### Textos reais de coach
+
+`tests/test_wod_real_texts.py` guarda 21 textos do jeito que chegam (WhatsApp, ChatGPT, planilha, abreviado, com erro de digitação) com a leitura esperada, linha a linha. Texto novo que o leitor errar entra lá antes da correção.
+
 ### W-07 — corpus fixo de uma semana completa
 
 ```text
