@@ -19,7 +19,7 @@ test method, **antes** de qualquer fixture pytest function-scoped. Em schema-per
   `TENANT_APPS` (boxcore_classsession, boxcore_student, boxcore_auditevent…) **não
   existem**. INSERT estourava `ProgrammingError: relation … does not exist`.
 - 118 dos 193 testes da baseline (61%) eram ERRORED por esse motivo (Bucket A do
-  inventário em `docs/testing/broken-tests-inventory.md`).
+  inventário em `docs/testing/archive/broken-tests-inventory.md`).
 
 Class-scope fixture entra **antes** de `setUpClass` (pytest hook order) e mantém
 o `with schema_context(test_tenant.schema_name):` ativo até o `tearDown` do último
@@ -32,7 +32,7 @@ Função-scoped chegaria tarde demais.
 
 ## Consequências
 
-- 118 testes recuperados com 1 commit (commit `4dde974`).
+- 115 dos 118 testes recuperados no commit `4dde9745`. Os três restantes precisaram de correções individuais.
 - Function-scoped fixtures permanecem como rede de segurança (cobrem caso de
   reset de search_path entre transações com pytest-randomly + xdist).
 - Limite: testes que precisam mudar tenant entre test methods da mesma classe

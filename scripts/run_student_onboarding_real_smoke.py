@@ -26,9 +26,7 @@ TESTS = [
 
 
 def main() -> int:
-    # --create-db --migrations: override pytest.ini's --reuse-db --nomigrations
-    # defaults. Necessario para que migrate_schemas crie as tabelas TENANT_APPS
-    # no schema do test tenant (ver conftest.py).
+    # Recrie o banco com migrations para validar o preparo completo do tenant.
     command = [
         sys.executable, "-m", "pytest", "-q",
         "--create-db", "--migrations",

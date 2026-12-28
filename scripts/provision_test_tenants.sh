@@ -8,16 +8,13 @@
 #     - box_test_a (slug=test-a)
 #     - box_test_b (slug=test-b)
 #
-#   O conftest.py so provisiona box_test (slug=test). Este script cria os dois
-#   tenants de isolamento com suas migrations aplicadas.
+#   Este script prepara o banco indicado por DATABASE_URL para uso manual.
+#   O pytest usa outro banco e migra os schemas na fixture _boundary_schemas.
 #
 # COMO USAR:
 #   # Local (requer docker-compose.postgres.yml rodando):
 #   DATABASE_URL=postgres://postgres:postgres@localhost:5433/octobox_control \
 #     bash scripts/provision_test_tenants.sh
-#
-#   # CI (rodado pelo job tenant-boundary em full-test-suite.yml):
-#   bash scripts/provision_test_tenants.sh
 #
 # IDEMPOTENTE: pode rodar multiplas vezes sem erro.
 #   - Se o tenant ja existe, apenas re-aplica migrate_schemas.
@@ -36,7 +33,6 @@ SETTINGS="${DJANGO_SETTINGS_MODULE:-config.settings.test}"
 
 echo "==> Provisionando tenants de boundary test..."
 echo "    Settings: ${SETTINGS}"
-echo "    DATABASE_URL: ${DATABASE_URL:-<nao setado>}"
 
 # Cria box_test_a e box_test_b via management command Python inline.
 # Usar Python inline evita dependencia de um management command customizado.

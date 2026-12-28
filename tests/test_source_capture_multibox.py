@@ -18,12 +18,8 @@ POR QUE EXISTE:
 exige que criação de tenant rode em schema public (mesmo padrão de
 access/tests/test_access_boundary.py e tests/test_control_services.py).
 
-REQUISITO DE EXECUÇÃO (mesmo aviso que já vale para tests/test_tenant_boundary.py):
-o schema novo só ganha as tabelas TENANT_APPS de verdade rodando com
-`--create-db --migrations` (override do `--reuse-db --nomigrations` padrão
-de pytest.ini — ver docstring de conftest.py). Sob o padrão, `migrate_schemas`
-não cria `boxcore_student` no schema recém-criado — setUp detecta isso e
-skipa a classe inteira, em vez de falhar com ProgrammingError.
+REQUISITO DE EXECUÇÃO: migrations ativas (padrão do pytest.ini). Um schema
+PostgreSQL sem boxcore_student indica falha de preparação.
 
 BUG REAL ACHADO EM CI (não local): a primeira versão deste arquivo rodava
 `call_command('migrate_schemas', ...)` dentro de `TestCase.setUp()` — ou
@@ -144,11 +140,10 @@ class SourceCaptureTokenMultiBoxTests(TestCase):
         # outro teste que rode depois no mesmo worker.
         Box.objects.filter(pk=self.box_b.pk).update(status=Box.Status.ACTIVE)
 
-        if not _table_exists(self.box_b.schema_name, 'boxcore_student'):
-            self.skipTest(
-                'boxcore_student ausente em schema recem-criado — rode com '
-                '--create-db --migrations (ver docstring deste arquivo e de conftest.py).'
-            )
+        self.assertTrue(
+            _table_exists(self.box_b.schema_name, 'boxcore_student'),
+            'boxcore_student ausente no segundo schema. Recrie a base com --create-db --migrations.',
+        )
 
     def test_token_with_box_root_slug_resolves_correct_box_even_with_two_active(self):
         """O caso real: link emitido no box A continua abrindo o aluno certo

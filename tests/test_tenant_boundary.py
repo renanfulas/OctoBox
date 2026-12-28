@@ -7,12 +7,11 @@ POR QUE ELE EXISTE:
 - cada teste tem um ID (B1..B12) referenciado em §9.2 do plano de migracao.
 
 COMO RODAR:
-    python manage.py test tests.test_tenant_boundary --tag=tenant
+    python -m pytest tests/test_tenant_boundary.py --create-db --migrations
 
 REQUISITOS:
 - Postgres (nao SQLite) com schema-per-tenant via django-tenants.
-- Dois schemas provisionados: box_test_a e box_test_b.
-- Para CI, veja §9.3 do plano: provision_box --slug=test-a e --slug=test-b.
+- O pytest migra box_test_a e box_test_b no banco de teste de cada worker.
 
 Testes que nao precisam de schemas reais (B3, B4, B8, B9, B12) usam mock e
 rodam em qualquer banco de testes.
@@ -21,31 +20,37 @@ rodam em qualquer banco de testes.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.management import call_command
+from django.db import connection
 from django.http import JsonResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings, tag
-from django.urls import reverse
+from django.utils import timezone
+from django_tenants.utils import get_public_schema_name, schema_context
+
+from student_identity.models import StudentIdentity, StudentIdentityStatus
+from students.models import Student
 
 
-def _is_missing_schema_error(exc: Exception) -> bool:
-    """True quando o erro indica schema/tabela de tenant ausente (ambiente sem
-    box_test_a/box_test_b provisionados) — o caso em que o teste deve SKIPAR.
+@pytest.fixture(scope='session')
+def _boundary_schemas(django_db_setup, django_db_blocker):
+    """Migra uma vez por worker, antes da transação de classe do TestCase.
 
-    Compara por SQLSTATE — 42P01 (undefined_table) e 3F000 (invalid_schema_name)
-    — em vez de substring da mensagem, porque o PostgreSQL localiza as mensagens
-    de erro: em pt_BR o texto e 'não existe a relação ...', que nao contem
-    'does not exist' nem 'schema', e o skip-guard antigo deixava os 5 testes
-    FALHAREM em vez de skipar em clusters fora do locale en_US.
-    O match textual permanece como fallback para excecoes nao-psycopg.
+    O banco criado por pytest-django é diferente do banco do manage.py.
+    Só precisamos dos schemas físicos. Cadastrar outros boxes ativos afetaria
+    os testes de seleção automática de box no mesmo worker.
     """
-    cause = getattr(exc, '__cause__', None)
-    sqlstate = getattr(cause, 'sqlstate', None) or getattr(exc, 'sqlstate', None)
-    if sqlstate in ('42P01', '3F000'):
-        return True
-    text = str(exc).lower()
-    return 'does not exist' in text or 'schema' in text
+    if connection.vendor != 'postgresql':
+        pytest.skip('Isolamento por schema requer PostgreSQL com django-tenants')
+
+    with django_db_blocker.unblock(), schema_context(get_public_schema_name()):
+        for schema in ('box_test_a', 'box_test_b'):
+            with connection.cursor() as cursor:
+                cursor.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+            call_command('migrate_schemas', schema=schema, verbosity=0, interactive=False)
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +125,7 @@ class B4SessionBoxPersistsTest(SimpleTestCase):
 
     def test_session_cookie_without_box_id_is_backward_compatible(self):
         """Sessao sem box_id (legada) deve ainda ser lida sem erro."""
-        from student_identity.infrastructure.session import build_student_session_value, read_student_session_value
+        from student_identity.infrastructure.session import read_student_session_value
         from django.core import signing
 
         # Simula cookie legado sem box_id
@@ -350,7 +355,7 @@ class B12SuspendedBoxRedirectsStaffTest(SimpleTestCase):
         }
 
         with patch('control.models.Box.objects') as mock_box_qs, \
-             patch('control.models.PlatformAuditEvent.objects') as mock_audit:
+             patch('control.models.PlatformAuditEvent.objects'):
 
             # _resolve_box_for_billing usa `list(filter(...)[:2])`, nao `.first()`:
             # busca 2 de proposito para detectar ambiguidade (mesmo subscription_id
@@ -374,53 +379,32 @@ class B12SuspendedBoxRedirectsStaffTest(SimpleTestCase):
 # B1 — User de box_a nao ve Students de box_b  (requer postgres real)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures('_boundary_schemas')
 @tag('tenant', 'isolation', 'requires-postgres')
 class B1CrossTenantStudentIsolationTest(TestCase):
-    """B1: ORM filter em box_a nao retorna Students de box_b.
-
-    Este teste requer schemas provisionados (box_test_a, box_test_b).
-    Em CI: rodar apos provision_box --slug=test-a e --slug=test-b.
-    """
+    """B1: ORM filter em box_a nao retorna Students de box_b."""
 
     def test_student_objects_scoped_to_current_schema(self):
         """Students criados em box_test_a nao aparecem em box_test_b."""
-        from django.db import connection as _conn
-        if _conn.vendor != 'postgresql':
-            self.skipTest('Requer PostgreSQL com django-tenants (rodando SQLite)')
-        try:
-            from django_tenants.utils import schema_context
-            from students.models import Student
-        except ImportError:
-            self.skipTest('django-tenants ou students.models nao disponivel')
+        # Cria student em box_test_a
+        with schema_context('box_test_a'):
+            s = Student.objects.create(full_name='Joao Teste Boundary', status='active')
+            student_id_a = s.pk
 
-        try:
-            # Cria student em box_test_a
-            with schema_context('box_test_a'):
-                s = Student.objects.create(full_name='Joao Teste Boundary', status='active')
-                student_id_a = s.pk
-
-            # Verifica que nao aparece em box_test_b
-            with schema_context('box_test_b'):
-                count = Student.objects.filter(pk=student_id_a).count()
-                self.assertEqual(count, 0, (
-                    f'Student #{student_id_a} criado em box_test_a apareceu em box_test_b. '
-                    'Isso e um vazamento de dados entre tenants.'
-                ))
-
-            # Limpa
-            with schema_context('box_test_a'):
-                Student.objects.filter(pk=student_id_a).delete()
-
-        except Exception as exc:
-            if _is_missing_schema_error(exc):
-                self.skipTest(f'Schema de teste nao existe: {exc}')
-            raise
+        # Verifica que nao aparece em box_test_b
+        with schema_context('box_test_b'):
+            count = Student.objects.filter(pk=student_id_a).count()
+            self.assertEqual(count, 0, (
+                f'Student #{student_id_a} criado em box_test_a apareceu em box_test_b. '
+                'Isso e um vazamento de dados entre tenants.'
+            ))
 
 
 # ---------------------------------------------------------------------------
 # B2 — Acesso por PK direto retorna 404 em outro tenant
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures('_boundary_schemas')
 @tag('tenant', 'isolation', 'requires-postgres')
 class B2DirectPkAccessTest(TestCase):
     """B2: lookup por PK em tenant errado nao encontra o objeto.
@@ -430,39 +414,22 @@ class B2DirectPkAccessTest(TestCase):
 
     def test_direct_pk_lookup_returns_none_in_wrong_tenant(self):
         """Student.objects.filter(pk=<id_de_box_a>) retorna 0 em box_b."""
-        from django.db import connection as _conn
-        if _conn.vendor != 'postgresql':
-            self.skipTest('Requer PostgreSQL com django-tenants (rodando SQLite)')
-        try:
-            from django_tenants.utils import schema_context
-            from students.models import Student
-        except ImportError:
-            self.skipTest('django-tenants nao disponivel')
+        with schema_context('box_test_a'):
+            s = Student.objects.create(full_name='Maria Boundary PK', status='active')
+            pk_a = s.pk
 
-        try:
-            with schema_context('box_test_a'):
-                s = Student.objects.create(full_name='Maria Boundary PK', status='active')
-                pk_a = s.pk
-
-            with schema_context('box_test_b'):
-                result = Student.objects.filter(pk=pk_a).first()
-                self.assertIsNone(result, (
-                    f'Student #{pk_a} de box_test_a encontrado em box_test_b via PK direto.'
-                ))
-
-            with schema_context('box_test_a'):
-                Student.objects.filter(pk=pk_a).delete()
-
-        except Exception as exc:
-            if _is_missing_schema_error(exc):
-                self.skipTest(f'Schema nao existe: {exc}')
-            raise
+        with schema_context('box_test_b'):
+            result = Student.objects.filter(pk=pk_a).first()
+            self.assertIsNone(result, (
+                f'Student #{pk_a} de box_test_a encontrado em box_test_b via PK direto.'
+            ))
 
 
 # ---------------------------------------------------------------------------
 # B5 — ORM filter nao vaza entre schemas
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures('_boundary_schemas')
 @tag('tenant', 'isolation', 'requires-postgres')
 class B5OrmFilterDoesNotLeakTest(TestCase):
     """B5: Student.objects.all() em box_a nao retorna registros de box_b.
@@ -472,46 +439,30 @@ class B5OrmFilterDoesNotLeakTest(TestCase):
 
     def test_queryset_count_isolated_per_schema(self):
         """Contagens de Students sao independentes por schema."""
-        from django.db import connection as _conn
-        if _conn.vendor != 'postgresql':
-            self.skipTest('Requer PostgreSQL com django-tenants (rodando SQLite)')
-        try:
-            from django_tenants.utils import schema_context
-            from students.models import Student
-        except ImportError:
-            self.skipTest('django-tenants nao disponivel')
+        with schema_context('box_test_b'):
+            count_b_before = Student.objects.count()
+        with schema_context('box_test_a'):
+            count_a_before = Student.objects.count()
+            s = Student.objects.create(full_name='Carlos Boundary ORM', status='active')
+            pk = s.pk
+            count_a_after = Student.objects.count()
+            self.assertEqual(count_a_after, count_a_before + 1)
 
-        try:
-            with schema_context('box_test_a'):
-                count_a_before = Student.objects.count()
-                s = Student.objects.create(full_name='Carlos Boundary ORM', status='active')
-                pk = s.pk
-                count_a_after = Student.objects.count()
-                self.assertEqual(count_a_after, count_a_before + 1)
-
-            with schema_context('box_test_b'):
-                count_b = Student.objects.count()
-                # Nao pode incluir o student criado em box_test_a
-                self.assertEqual(
-                    Student.objects.filter(pk=pk).count(), 0,
-                    'Student de box_a aparece em queryset de box_b'
-                )
-                # Contagem de box_b nao aumentou
-                self.assertEqual(Student.objects.count(), count_b)
-
-            with schema_context('box_test_a'):
-                Student.objects.filter(pk=pk).delete()
-
-        except Exception as exc:
-            if _is_missing_schema_error(exc):
-                self.skipTest(f'Schema nao existe: {exc}')
-            raise
+        with schema_context('box_test_b'):
+            # Nao pode incluir o student criado em box_test_a
+            self.assertEqual(
+                Student.objects.filter(pk=pk).count(), 0,
+                'Student de box_a aparece em queryset de box_b'
+            )
+            # Contagem de box_b nao aumentou
+            self.assertEqual(Student.objects.count(), count_b_before)
 
 
 # ---------------------------------------------------------------------------
 # B6 — Raw SQL respeita search_path
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures('_boundary_schemas')
 @tag('tenant', 'isolation', 'requires-postgres')
 class B6RawSqlRespectsSearchPathTest(TestCase):
     """B6: raw SQL em dashboard usa search_path ativo (nao hardcoded public).
@@ -521,41 +472,26 @@ class B6RawSqlRespectsSearchPathTest(TestCase):
 
     def test_raw_sql_count_scoped_to_current_schema(self):
         """SELECT COUNT(*) FROM boxcore_student respeita o search_path do tenant."""
-        from django.db import connection
-        if connection.vendor != 'postgresql':
-            self.skipTest('Requer PostgreSQL com django-tenants (rodando SQLite)')
-        try:
-            from django_tenants.utils import schema_context
-        except ImportError:
-            self.skipTest('django-tenants nao disponivel')
+        def count_students():
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT COUNT(*) FROM boxcore_student')
+                return cursor.fetchone()[0]
 
-        try:
-            with schema_context('box_test_a'):
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT COUNT(*) FROM boxcore_student")
-                    count_a = cursor.fetchone()[0]
-
-            with schema_context('box_test_b'):
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT COUNT(*) FROM boxcore_student")
-                    count_b = cursor.fetchone()[0]
-
-            # Contagens sao independentes (cada schema tem sua propria tabela)
-            # Nao e possivel afirmar que sao iguais ou diferentes sem dados,
-            # mas a query nao deve falhar (prova que search_path foi setado).
-            self.assertIsInstance(count_a, int)
-            self.assertIsInstance(count_b, int)
-
-        except Exception as exc:
-            if _is_missing_schema_error(exc):
-                self.skipTest(f'Schema nao existe: {exc}')
-            raise
+        with schema_context('box_test_b'):
+            before_b = count_students()
+        with schema_context('box_test_a'):
+            before_a = count_students()
+            Student.objects.create(full_name='Boundary SQL', status='active')
+            self.assertEqual(count_students(), before_a + 1)
+        with schema_context('box_test_b'):
+            self.assertEqual(count_students(), before_b)
 
 
 # ---------------------------------------------------------------------------
 # B7 — Student records com mesma identity permanecem isolados por tenant
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures('_boundary_schemas')
 @tag('tenant', 'isolation', 'requires-postgres')
 class B7StudentRecordsWithSameIdentityIsolatedTest(TestCase):
     """B7: Joao em box_a (Student#42) e box_b (Student#17) nao compartilham dados.
@@ -565,52 +501,31 @@ class B7StudentRecordsWithSameIdentityIsolatedTest(TestCase):
 
     def test_student_with_same_identity_id_isolated_per_tenant(self):
         """Student.objects.filter(identity_id=7) em box_a nao retorna record de box_b."""
-        from django.db import connection as _conn
-        if _conn.vendor != 'postgresql':
-            self.skipTest('Requer PostgreSQL com django-tenants (rodando SQLite)')
-        try:
-            from django_tenants.utils import schema_context
-            from students.models import Student
-            from student_identity.models import StudentIdentity
-        except ImportError:
-            self.skipTest('django-tenants ou modelos nao disponiveis')
+        # Cria identity em public
+        identity = StudentIdentity.objects.create(
+            student_name='Joao Boundary Identity',
+            email='joao.boundary@test.com',
+            box_root_slug='box_test_a',
+            primary_box_root_slug='box_test_a',
+            provider='test',
+            provider_subject='test:joao_boundary',
+        )
+        identity_id = identity.pk
 
-        try:
-            # Cria identity em public
-            identity = StudentIdentity.objects.create(
-                student_name='Joao Boundary Identity',
-                email='joao.boundary@test.com',
-                box_root_slug='box_test_a',
-                primary_box_root_slug='box_test_a',
-                provider='test',
-                provider_subject='test:joao_boundary',
+        # Cria Student em box_a vinculado a identity
+        with schema_context('box_test_a'):
+            Student.objects.create(
+                full_name='Joao Boundary',
+                status='active',
+                identity_id=identity_id,
             )
-            identity_id = identity.pk
 
-            # Cria Student em box_a vinculado a identity
-            with schema_context('box_test_a'):
-                s_a = Student.objects.create(
-                    full_name='Joao Boundary',
-                    status='active',
-                    identity_id=identity_id,
-                )
-
-            # Verifica que filtro por identity_id em box_b retorna 0
-            with schema_context('box_test_b'):
-                count = Student.objects.filter(identity_id=identity_id).count()
-                self.assertEqual(count, 0, (
-                    'Student com identity_id compartilhado apareceu em box_b. Vazamento.'
-                ))
-
-            # Limpa
-            with schema_context('box_test_a'):
-                Student.objects.filter(pk=s_a.pk).delete()
-            StudentIdentity.objects.filter(pk=identity_id).delete()
-
-        except Exception as exc:
-            if _is_missing_schema_error(exc):
-                self.skipTest(f'Schema nao existe: {exc}')
-            raise
+        # Verifica que filtro por identity_id em box_b retorna 0
+        with schema_context('box_test_b'):
+            count = Student.objects.filter(identity_id=identity_id).count()
+            self.assertEqual(count, 0, (
+                'Student com identity_id compartilhado apareceu em box_b. Vazamento.'
+            ))
 
 
 # ---------------------------------------------------------------------------
@@ -618,6 +533,7 @@ class B7StudentRecordsWithSameIdentityIsolatedTest(TestCase):
 # student_id (IntegerField sem FK, Sprint 2) colide numericamente entre tenants
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures('_boundary_schemas')
 @tag('tenant', 'isolation', 'requires-postgres')
 class B7bAppIdentityCrossTenantPhotoLeakTest(TestCase):
     """B7b: reproduz o bug relatado — "as vezes aparece foto de outro aluno".
@@ -632,86 +548,60 @@ class B7bAppIdentityCrossTenantPhotoLeakTest(TestCase):
 
     def test_app_identity_does_not_leak_photo_across_boxes_with_colliding_student_id(self):
         """Student#900001 em box_a e Student#900001 em box_b tem fotos isoladas."""
-        from django.db import connection as _conn
-        if _conn.vendor != 'postgresql':
-            self.skipTest('Requer PostgreSQL com django-tenants (rodando SQLite)')
-        try:
-            from datetime import timedelta
-            from django.utils import timezone
-            from django_tenants.utils import schema_context
-            from students.models import Student
-            from student_identity.models import StudentIdentity, StudentIdentityStatus
-        except ImportError:
-            self.skipTest('django-tenants ou modelos nao disponiveis')
-
         colliding_student_id = 900001
-        try:
-            # Box A: identity autenticada ha mais tempo.
-            StudentIdentity.objects.create(
-                student_id=colliding_student_id,
-                student_name='Maria Box A',
-                box_root_slug='box_test_a',
-                primary_box_root_slug='box_test_a',
-                provider='test',
-                provider_subject='test:cross-tenant-photo-a',
-                email='maria.boundary.a@test.com',
-                status=StudentIdentityStatus.ACTIVE,
-                photo_url='https://example.com/maria-a.jpg',
-                last_authenticated_at=timezone.now() - timedelta(hours=1),
+        # Box A: identity autenticada ha mais tempo.
+        StudentIdentity.objects.create(
+            student_id=colliding_student_id,
+            student_name='Maria Box A',
+            box_root_slug='box_test_a',
+            primary_box_root_slug='box_test_a',
+            provider='test',
+            provider_subject='test:cross-tenant-photo-a',
+            email='maria.boundary.a@test.com',
+            status=StudentIdentityStatus.ACTIVE,
+            photo_url='https://example.com/maria-a.jpg',
+            last_authenticated_at=timezone.now() - timedelta(hours=1),
+        )
+        # Box B: aluno DIFERENTE com o MESMO numero de student_id (sequences
+        # independentes por schema) e login MAIS RECENTE — sem escopo por
+        # box, e ele quem "vence" no order_by('-last_authenticated_at').
+        StudentIdentity.objects.create(
+            student_id=colliding_student_id,
+            student_name='Carlos Box B',
+            box_root_slug='box_test_b',
+            primary_box_root_slug='box_test_b',
+            provider='test',
+            provider_subject='test:cross-tenant-photo-b',
+            email='carlos.boundary.b@test.com',
+            status=StudentIdentityStatus.ACTIVE,
+            photo_url='https://example.com/carlos-b.jpg',
+            last_authenticated_at=timezone.now(),
+        )
+
+        with schema_context('box_test_a'):
+            student_a = Student.objects.create(
+                id=colliding_student_id,
+                full_name='Maria Box A',
+                status='active',
             )
-            # Box B: aluno DIFERENTE com o MESMO numero de student_id (sequences
-            # independentes por schema) e login MAIS RECENTE — sem escopo por
-            # box, e ele quem "vence" no order_by('-last_authenticated_at').
-            StudentIdentity.objects.create(
-                student_id=colliding_student_id,
-                student_name='Carlos Box B',
-                box_root_slug='box_test_b',
-                primary_box_root_slug='box_test_b',
-                provider='test',
-                provider_subject='test:cross-tenant-photo-b',
-                email='carlos.boundary.b@test.com',
-                status=StudentIdentityStatus.ACTIVE,
-                photo_url='https://example.com/carlos-b.jpg',
-                last_authenticated_at=timezone.now(),
+            resolved_a = student_a.app_identity
+            self.assertIsNotNone(resolved_a, 'app_identity nao resolveu nenhuma identity em box_a.')
+            self.assertEqual(
+                resolved_a.photo_url, 'https://example.com/maria-a.jpg',
+                'app_identity trouxe a foto de outro box (vazamento cross-tenant).',
             )
+            self.assertEqual(resolved_a.box_root_slug, 'box_test_a')
 
-            with schema_context('box_test_a'):
-                student_a = Student.objects.create(
-                    id=colliding_student_id,
-                    full_name='Maria Box A',
-                    status='active',
-                )
-                resolved_a = student_a.app_identity
-                self.assertIsNotNone(resolved_a, 'app_identity nao resolveu nenhuma identity em box_a.')
-                self.assertEqual(
-                    resolved_a.photo_url, 'https://example.com/maria-a.jpg',
-                    'app_identity trouxe a foto de outro box (vazamento cross-tenant).',
-                )
-                self.assertEqual(resolved_a.box_root_slug, 'box_test_a')
-                Student.objects.filter(pk=student_a.pk).delete()
-
-            with schema_context('box_test_b'):
-                student_b = Student.objects.create(
-                    id=colliding_student_id,
-                    full_name='Carlos Box B',
-                    status='active',
-                )
-                resolved_b = student_b.app_identity
-                self.assertIsNotNone(resolved_b, 'app_identity nao resolveu nenhuma identity em box_b.')
-                self.assertEqual(resolved_b.photo_url, 'https://example.com/carlos-b.jpg')
-                self.assertEqual(resolved_b.box_root_slug, 'box_test_b')
-                Student.objects.filter(pk=student_b.pk).delete()
-
-            # Limpa (so alcancado no caminho feliz — um finally aqui rodaria
-            # mesmo apos schema ausente e mascararia o skip com
-            # TransactionManagementError, ja que a atomic block do TestCase
-            # fica poisoned apos a excecao original).
-            StudentIdentity.objects.filter(student_id=colliding_student_id).delete()
-
-        except Exception as exc:
-            if _is_missing_schema_error(exc):
-                self.skipTest(f'Schema nao existe: {exc}')
-            raise
+        with schema_context('box_test_b'):
+            student_b = Student.objects.create(
+                id=colliding_student_id,
+                full_name='Carlos Box B',
+                status='active',
+            )
+            resolved_b = student_b.app_identity
+            self.assertIsNotNone(resolved_b, 'app_identity nao resolveu nenhuma identity em box_b.')
+            self.assertEqual(resolved_b.photo_url, 'https://example.com/carlos-b.jpg')
+            self.assertEqual(resolved_b.box_root_slug, 'box_test_b')
 
 
 # ---------------------------------------------------------------------------
@@ -822,7 +712,7 @@ class WebhookIdempotencyPublicSchemaTest(SimpleTestCase):
         get_response = MagicMock(return_value=JsonResponse({}))
         middleware = WebhookIdempotencyMiddleware(get_response)
 
-        with patch('integrations.middleware.WebhookEvent.objects.filter') as mock_filter, \
+        with patch('integrations.middleware.WebhookEvent.objects.filter'), \
              patch('integrations.middleware._webhook_event_table_available', return_value=True), \
              patch('django.db.connection') as mock_conn:
 

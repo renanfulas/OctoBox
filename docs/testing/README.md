@@ -18,6 +18,16 @@
 
 ## Como rodar a suite
 
+### O que aconteceu com a quarentena
+
+Os [24% de maio de 2026](./archive/baseline-2026-05-18.md) eram uma estimativa
+manual de uma execução interrompida em 32%. O [inventário do CI](./archive/broken-tests-inventory.md)
+registrou 75 falhas e 118 erros de preparação em 896 testes (193/896, **21,54%**).
+O Django executava `setUpTestData` antes da seleção do schema do box. O ajuste de
+escopo de classe recuperou 115 casos no commit `4dde9745`. A [lista](../../tests/broken-tests.txt)
+zerou em 20/05/2026 no commit `6fc6a02f`. Para medir a situação atual, consulte os
+resultados e motivos de skip no JUnit da execução desejada.
+
 ### Pre-requisito - PostgreSQL local
 
 ```bash
@@ -32,21 +42,27 @@ sem `django-tenants`.
 ### Fluxo 1 — Suite rápida local (desenvolvimento diário)
 
 ```bash
-# Reutiliza o banco de teste existente, sem migrations
+# Reutiliza o banco de teste e aplica as migrations pendentes
 python -m pytest boxcore/ tests/ -q
 ```
 
-Usa `--reuse-db --nomigrations` do `addopts` em `pytest.ini`.
-Ideal para ciclo de feedback rápido. **Não cobre testes E2E.**
+O `pytest.ini` usa `--reuse-db` com migrations ativas. Se a base de testes foi
+criada com `--nomigrations`, recrie-a uma vez com `python -m pytest --create-db`.
+Os testes E2E têm execução separada.
 
 ---
 
 ### Fluxo 2 — Suite completa com cobertura (antes de abrir PR)
 
+O Compose local expõe o Redis na porta 6380. Para reproduzir as exigências do CI
+use um banco de testes e uma instância de Redis exclusivos para a suíte.
+
 ```bash
+export REDIS_URL=redis://127.0.0.1:6380/1
+export OCTOBOX_REQUIRE_POSTGRES=1 OCTOBOX_REQUIRE_REDIS=1 OCTOBOX_RUN_BROKEN_TESTS=1
 python -m pytest \
   --create-db --migrations \
-  -n 4 \
+  -n 4 -p no:randomly \
   --cov --cov-report=term:skip-covered --cov-report=html \
   -q
 ```
@@ -236,8 +252,8 @@ Template completo: `tests/test_db_constraints.py`.
 | **Tempo de CI (PR)** | Suite completa em ~12-15 min com `-n 4` | Baseline medido na Fase 0: 125 min single-thread. `-n 4` reduz para ~15 min, abaixo do limite de 8 min (aceitável). | Se ultrapassar 20 min: dividir em smoke subset para PRs + full suite só em main |
 | **`fail_under = 72`** | Baseline 74,7% − 2 pp de margem | Folga de 2 pp evita quebrar PRs legítimos de refactoring que reduzem cobertura temporariamente | A cada sprint: se a cobertura atual estiver > 5 pp acima do fail_under, subir o threshold |
 | **E2E só em main + nightly** | `--ignore=tests/e2e` no addopts padrão | `playwright install --with-deps chromium` leva ~2 min + cada teste E2E leva 10-30s. Overhead injustificável para todo PR | Quando a suite E2E tiver > 10 testes e a regressão E2E se tornar mais frequente que 1/sprint |
-| **`broken-tests.txt`** | Opt-out explícito de testes pre-existentes quebrados | Gate da Fase 0 acionado (>5% falhas). Skip declarado é melhor que CI permanentemente vermelho | A cada sprint: cada linha removida da lista = 1 teste consertado. Lista deve zerar antes da Fase 9 final |
-| **`--nomigrations` no addopts** | Migrations puladas para desenvolvimento local | Criação de schema + migrations leva ~30s. Para desenvolvimento local, o banco reutilizável é suficiente | Não mudar — testes que precisam de migrations explicitam `--create-db --migrations` |
+| **`broken-tests.txt`** | Exceção local com responsável, data e ticket | O workflow Full Test Suite valida os registros e executa todos os casos listados | Retirar assim que o caso passar, com limite de 30 dias |
+| **`--reuse-db` com migrations** | Banco reutilizável por worker | `migrate_schemas` precisa das migrations para criar as tabelas nos novos schemas | Se a preparação ficar cara, medir o tempo de criação e de reúso separadamente |
 | **Seed de parallelismo** | `-p no:randomly` no CI full-suite, seeds validados separadamente | pytest-randomly + xdist: a ordem aleatória não é garantida entre workers. Seeds são validados no job `order-dependence-check` (seeds 42, 137, 9999) | Sempre que um novo teste order-dependente for detectado |
 
 ---

@@ -29,11 +29,12 @@ import os
 import unittest
 from contextlib import contextmanager
 
-from django.core.cache import cache, caches
+from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from django.utils.module_loading import import_string
+from redis import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
 
 from access.roles import ROLE_HONEYPOT
 from shared_support.box_runtime import box_partitioned_key_function
@@ -183,44 +184,22 @@ _REAL_REDIS_CACHES = {
 }
 
 
-def _real_redis_is_reachable() -> bool:
-    try:
-        _real_redis_config = _real_redis_cache_config('octobox-test-realredis-healthcheck')
-        backend_cls = import_string(_real_redis_config['BACKEND'])
-        backend = backend_cls(_real_redis_config['LOCATION'], _real_redis_config)
-        backend.set('onda4_healthcheck', '1', timeout=5)
-        return True
-    except Exception:
-        return False
-
-
-@unittest.skipUnless(
-    _real_redis_is_reachable(),
-    'Redis real indisponivel para este gate (ver ADR/plano da Onda 4) — '
-    'CI hoje declara REDIS_URL mas nao sobe um service container de Redis.',
-)
 @override_settings(CACHES=_REAL_REDIS_CACHES)
 class RealRedisLoginCycleTests(TestCase):
-    """Gate (3) do plano. IMPORTANTE: nunca chamar .clear() nos aliases
-    aqui — django-redis faz FLUSHDB da conexao inteira, que pode ser
-    compartilhada com o Redis de dev local. Limpeza e sempre por chave
-    explicita, sob o KEY_PREFIX exclusivo deste teste.
+    """Testa o login com Redis real. A limpeza deve ser por chave, nunca por FLUSHDB."""
 
-    BUG REAL ACHADO EM CI (docs/plans/ondas-correcao-tenancy-billing-
-    2026-08-25.md, bloco da Onda 4): a versao anterior checava
-    disponibilidade do Redis DENTRO de setUpClass, DEPOIS de chamar
-    super().setUpClass() — que ja abre o bloco atomic() de classe do
-    TestCase. Levantar unittest.SkipTest a partir dai faz o unittest pular
-    tearDownClass (e assim o rollback desse atomic) por design — a
-    conexao do worker xdist fica com uma transacao pendurada, e QUALQUER
-    teste rodando depois no mesmo worker (nao so deste arquivo) quebra com
-    psycopg.OperationalError('the connection is closed'). Reproduzido
-    isolando os 3 arquivos de teste novos desta PR um a um contra o CI real
-    (que declara REDIS_URL mas nao sobe nenhum service container de Redis
-    — a causa raiz nao e concorrencia, e essa combinacao especifica).
-    Fix: decidir o skip ANTES de super().setUpClass() rodar, via
-    @unittest.skipUnless no nivel da classe — nao ha atomic() pra sobrar
-    pendurado se a classe inteira nunca chega a ser montada."""
+    @classmethod
+    def setUpClass(cls):
+        # Verifique antes de abrir a transação de TestCase: um SkipTest depois
+        # de super() impediria o tearDownClass e deixaria o worker em transação.
+        try:
+            with Redis.from_url(_REDIS_URL, socket_connect_timeout=2, socket_timeout=2) as client:
+                client.ping()
+        except (RedisConnectionError, RedisTimeoutError) as exc:
+            if os.environ.get('OCTOBOX_REQUIRE_REDIS') == '1':
+                raise
+            raise unittest.SkipTest('Redis indisponível. Configure REDIS_URL para testar o login real.') from exc
+        super().setUpClass()
 
     def test_authenticated_request_cycle_does_not_400_or_logout(self):
         """Reproduz o mecanismo do bug descrito no corpo da Onda 4: sem o
@@ -240,9 +219,11 @@ class RealRedisLoginCycleTests(TestCase):
 
         first = self.client.get(reverse('role-operations'))
         self.assertNotEqual(first.status_code, 400, 'HTTP 400 = SessionInterrupted (bug que o Passo 0 fecha)')
+        self.assertEqual(first.wsgi_request.user.pk, user.pk)
 
         second = self.client.get(reverse('role-operations'))
         self.assertNotEqual(second.status_code, 400)
+        self.assertEqual(second.wsgi_request.user.pk, user.pk)
         self.assertEqual(
             second.status_code, first.status_code,
             'status mudou entre duas requests autenticadas seguidas — sinal de logout silencioso',
@@ -252,6 +233,8 @@ class RealRedisLoginCycleTests(TestCase):
         with _as_schema('box_alpha_realredis'):
             cache.set('segredo_redis', 'ALPHA', timeout=30)
         try:
+            with _as_schema('box_alpha_realredis'):
+                self.assertEqual(cache.get('segredo_redis'), 'ALPHA')
             with _as_schema('box_beta_realredis'):
                 self.assertIsNone(cache.get('segredo_redis'))
         finally:

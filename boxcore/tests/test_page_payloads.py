@@ -9,8 +9,8 @@ O QUE ESTE ARQUIVO FAZ:
 2. protege a regra minima para evitar que o bloco volte a crescer sem controle.
 """
 
-import os
-import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from django.test import SimpleTestCase
 
@@ -203,15 +203,25 @@ class PagePayloadBridgeContractTests(SimpleTestCase):
 
         self.assertEqual(first, second)
 
-    @unittest.skipIf(
-        os.name == 'nt' and 'OneDrive' in os.environ.get('USERPROFILE', '') + os.environ.get('OneDrive', ''),
-        'shutil.rmtree falha com WinError 5 sob OneDrive (sync ativo bloqueia rmdir). '
-        'Test passa em CI Linux normalmente.',
-    )
     def test_sync_static_to_staticfiles_copies_selected_subtrees(self):
-        synced = sync_static_to_staticfiles(subpaths=['css'])
-        # Aceita separadores Windows ou Linux — runtime decide o formato.
-        self.assertTrue(any(item['target'].endswith(os.path.join('staticfiles', 'css')) for item in synced))
+        # A sincronização substitui a árvore de destino. Isole-a do staticfiles real.
+        with TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            source = base / 'static' / 'css'
+            target = base / 'staticfiles' / 'css'
+            for folder in (source, target, base / 'static' / 'js'):
+                folder.mkdir(parents=True)
+            (source / 'site.css').write_text('body {}', encoding='utf-8')
+            (target / 'old.css').touch()
+            (base / 'static' / 'js' / 'app.js').touch()
+
+            with self.settings(BASE_DIR=base):
+                synced = sync_static_to_staticfiles(subpaths=['css'])
+
+            self.assertEqual(synced, [{'source': str(source), 'target': str(target)}])
+            self.assertEqual((target / 'site.css').read_text(encoding='utf-8'), 'body {}')
+            self.assertFalse((target / 'old.css').exists())
+            self.assertFalse((base / 'staticfiles' / 'js').exists())
 
 
 class SurfaceRuntimeContractTests(SimpleTestCase):
