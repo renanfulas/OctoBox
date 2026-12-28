@@ -1132,17 +1132,19 @@ def test_weekly_normalization_review_is_explicit_and_mobile_safe(
     })
 
     today = timezone.localdate()
+    # Sempre a próxima segunda: numa segunda-feira a tela sugere o próprio dia,
+    # e a aula de hoje já pode ter passado quando o teste roda.
+    next_monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
     ClassSession.objects.create(
         title='Aula da semana normalizada', class_type=ClassType.CROSS, coach=actor,
-        scheduled_at=timezone.make_aware(datetime.combine(
-            today + timedelta(days=(7 - today.weekday()) % 7), datetime.min.time(),
-        ).replace(hour=12)),
+        scheduled_at=timezone.make_aware(datetime.combine(next_monday, datetime.min.time()).replace(hour=12)),
         duration_minutes=60, capacity=16,
     )
     _login(page, live_server.url, e2e_owner_credentials)
     page.set_viewport_size(VIEWPORTS['mobile'])
     _set_theme(page, theme)
     page.goto(f'{live_server.url}/operacao/wod/paste/')
+    page.locator('input[name="week_start"]').fill(next_monday.strftime('%d/%m/%Y'))
     page.locator('textarea[name="source_text"]').fill('Segunda\nMovimento perdido')
     page.locator('select[name="workout_program"]').select_option(label='CrossFit')
     page.locator('form.smart-paste-form button[type="submit"]').click()
