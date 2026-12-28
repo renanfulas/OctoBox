@@ -1,16 +1,8 @@
 {% comment %}O toque chega ao input nativo, sem abrir um campo oculto via JavaScript.{% endcomment %}
-<div class="smart-paste-date-picker-control">
+<div class="smart-paste-date-picker-control native-date-control">
     <span class="button secondary smart-paste-date-trigger" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
         <span>{{ picker_label|default:"Calendário" }}</span>
     </span>
-    <input
-        type="date"
-        id="{{ picker_id }}"
-        class="smart-paste-native-picker"
-        value="{{ picker_value }}"
-        aria-label="{{ picker_aria_label|default:'Selecionar semana no calendário' }}"
-        {% if picker_min %}min="{{ picker_min }}"{% endif %}
-        {% if picker_max %}max="{{ picker_max }}"{% endif %}
-    >
+    {% include "includes/ui/forms/native_date_input.html" with picker_class="smart-paste-native-picker" picker_aria_label=picker_aria_label|default:"Selecionar semana no calendário" %}
 </div>

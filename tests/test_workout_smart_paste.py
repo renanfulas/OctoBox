@@ -1,6 +1,5 @@
 from datetime import date, datetime, timedelta
 
-from django import forms
 from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -646,6 +645,7 @@ class WorkoutSmartPasteFlowTests(WorkoutFlowBaseTestCase):
             response.content.decode().count('css/design-system/operations/workspace/wod-smart-paste.css?v='),
             1,
         )
+        self.assertContains(response, 'css/design-system/components/native-date.css?v=', count=1)
         self.assertNotContains(response, 'css/design-system/operations.css?v=')
 
     def test_surface_links_to_the_smartplan_gpt_when_no_custom_url_is_configured(self):
@@ -1730,7 +1730,7 @@ Mobilidade
     def test_preview_focuses_first_unresolved_item_in_review_corridor(self):
         today = timezone.localdate()
         current_week_start = today + timedelta(days=(7 - today.weekday()) % 7)
-        plan = WeeklyWodPlan.objects.create(
+        WeeklyWodPlan.objects.create(
             week_start=current_week_start,
             label='Semana fila',
             source_text='Segunda\nWod\nrum\nbike',

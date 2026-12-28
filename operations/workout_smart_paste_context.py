@@ -184,6 +184,7 @@ def _build_page_payload(*, current_role_slug):
         assets=build_page_assets(
             css=[
                 'css/design-system/operations.css',
+                'css/design-system/components/native-date.css',
                 'css/design-system/operations/workspace/wod-smart-paste.css',
             ],
             js=['js/core/forms.js', 'js/operations/wod_smart_paste.js', 'js/operations/smart_paste_week_monday.js', 'js/operations/wod_input_draft.js'],
