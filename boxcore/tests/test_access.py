@@ -71,8 +71,11 @@ class AccessViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Criar perfil sem abrir o admin')
-        self.assertContains(response, 'DEV')
-        self.assertContains(response, 'Recepção')
+        self.assertContains(response, 'class="table-card access-role-card"', count=4)
+        for label in ('Owner', 'Manager', 'Recepção', 'Coach'):
+            self.assertContains(response, f'<h2 class="operation-card-title">{label}</h2>', html=True)
+        self.assertNotContains(response, '<h2 class="operation-card-title">DEV</h2>', html=True)
+        self.assertNotContains(response, 'Candidato (Audit)')
         self.assertNotContains(response, 'Editar e ativar perfis sem admin')
 
     def test_access_overview_shows_management_panel_only_when_requested(self):
