@@ -136,6 +136,16 @@ def test_planner_layout_and_calendar(page, planner, browser_name):
             for theme in ('light', 'dark'):
                 page.evaluate('theme => document.body.dataset.theme = theme', theme)
                 planner.screenshot(path=folder / f'{browser_name}-{width}-{theme}.png', animations='disabled')
+                # As cores legadas da raiz podem continuar claras quando o tema muda no body.
+                assert planner.evaluate("""panel => {
+                    const sample = document.createElement('span');
+                    sample.style.color = 'var(--theme-text-primary)';
+                    panel.append(sample);
+                    const expected = getComputedStyle(sample).color;
+                    sample.remove();
+                    return [...panel.querySelectorAll('h2, .planner-field label')]
+                        .every(el => getComputedStyle(el).color === expected);
+                }"""), (width, theme)
     page.set_viewport_size({'width': 390, 'height': 844})
     field = planner.locator('#id_start_date')
     field.fill('14102027')

@@ -3,8 +3,8 @@
 .planner-reset {
     --planner-blue: #2257c3;
     --planner-danger: #ac253c;
-    --planner-rule: color-mix(in srgb, var(--ink) 18%, transparent);
-    --planner-tint: color-mix(in srgb, var(--planner-blue) 8%, var(--surface-strong));
+    --planner-rule: color-mix(in srgb, var(--theme-text-primary) 18%, transparent);
+    --planner-tint: color-mix(in srgb, var(--planner-blue) 8%, var(--theme-surface-strong));
     --planner-gap: clamp(16px, 2vw, 28px);
 }
 
@@ -24,7 +24,7 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
     font-size: clamp(1.3rem, 2vw, 1.65rem);
     line-height: 1.25;
     letter-spacing: -0.035em;
-    color: var(--ink);
+    color: var(--theme-text-primary);
 }
 
 .class-planner,
@@ -59,7 +59,7 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
     gap: 10px;
     font-size: 1.08rem;
     line-height: 1.3;
-    color: var(--ink);
+    color: var(--theme-text-primary);
     letter-spacing: -0.02em;
 }
 
@@ -89,7 +89,7 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
 .planner-week legend {
     padding: 0;
     margin: 0;
-    color: var(--ink);
+    color: var(--theme-text-primary);
     font-size: 0.9rem;
     font-weight: 600;
     line-height: 1.4;
@@ -99,7 +99,7 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
 .planner-summary span,
 .planner-skip {
     font-size: 0.85rem;
-    color: var(--ink-soft);
+    color: var(--theme-text-secondary);
     line-height: 1.5;
 }
 
@@ -126,8 +126,8 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
     line-height: 1.4;
     border-radius: 12px;
     border: 1px solid var(--planner-rule);
-    background-color: var(--surface-strong);
-    color: var(--ink);
+    background-color: var(--theme-surface-strong);
+    color: var(--theme-text-primary);
     scroll-margin-top: 112px;
 }
 
@@ -207,8 +207,8 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
     justify-content: center;
     font-size: 0.875rem;
     font-weight: 600;
-    color: var(--ink-soft);
-    background: var(--surface-strong);
+    color: var(--theme-text-secondary);
+    background: var(--theme-surface-strong);
     border-radius: 11px;
     border: 1px solid var(--planner-rule);
 }
@@ -253,7 +253,7 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
     gap: 12px 24px;
     padding: 16px;
     border-radius: 14px;
-    background: color-mix(in srgb, var(--planner-blue) 10%, var(--surface-strong));
+    background: color-mix(in srgb, var(--planner-blue) 10%, var(--theme-surface-strong));
     border: 1px solid color-mix(in srgb, var(--planner-blue) 18%, transparent);
     font-variant-numeric: tabular-nums;
 }
@@ -266,7 +266,7 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
 .planner-summary strong {
     font-size: 0.95rem;
     line-height: 1.4;
-    color: var(--ink);
+    color: var(--theme-text-primary);
 }
 
 .planner-estimate strong {
@@ -339,7 +339,7 @@ body[data-theme="dark"] :is(.class-grid-planner-panel, .planner-reset) {
     border-radius: 18px;
     padding: clamp(16px, 4vw, 26px);
     background: var(--theme-bg-root);
-    color: var(--ink);
+    color: var(--theme-text-primary);
     margin: auto;
 }
 
@@ -380,7 +380,7 @@ dialog.planner-calendar {
 .planner-calendar button {
     min-height: 44px;
     border-radius: 10px;
-    color: var(--ink);
+    color: var(--theme-text-primary);
     font: inherit;
     background: transparent;
     padding: 0;
@@ -417,7 +417,7 @@ dialog.planner-calendar {
 }
 
 .planner-calendar-grid span {
-    color: var(--ink-soft);
+    color: var(--theme-text-secondary);
     font-size: 0.8125rem;
     padding-block: 6px;
 }
@@ -431,12 +431,12 @@ dialog.planner-calendar {
 .planner-reset p {
     line-height: 1.55;
     margin: 14px 0 22px;
-    color: var(--ink-soft);
+    color: var(--theme-text-secondary);
 }
 
 .planner-reset .planner-cancel {
-    background: var(--surface);
-    color: var(--ink);
+    background: var(--theme-surface);
+    color: var(--theme-text-primary);
     border-color: var(--planner-rule);
 }
 
