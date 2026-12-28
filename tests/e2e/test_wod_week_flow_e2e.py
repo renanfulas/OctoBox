@@ -62,7 +62,8 @@ def _week_of_classes(coach):
     ensure_default_workout_programs()
     program = WorkoutProgram.objects.get(slug='crossfit')
     today = timezone.localdate()
-    monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+    # Na segunda-feira, o Smart Paste abre a semana de hoje.
+    monday = today + timedelta(days=(7 - today.weekday()) % 7)
     for day in range(6):
         for hour in ((7, 12, 19) if day < 5 else (9,)):
             ClassSession.objects.create(
