@@ -154,14 +154,19 @@ class OwnerReportSendTests(TestCase):
         self.assertIn('Chame quem parou ainda hoje.', kwargs['html_body'])
         self.assertIn('Senti sua falta no treino', kwargs['text_body'])
 
-    def test_message_that_reveals_tracking_is_replaced(self):
-        report = {**AGENT_REPORT, 'mensagens': {**AGENT_REPORT['mensagens'], 'parou': 'Vi que você sumiu do app.'}}
+    def test_phrase_with_a_day_count_and_message_that_reveals_tracking_are_replaced(self):
+        report = {
+            'frase': 'Os 9 que pararam há 10 dias pedem contato.',
+            'mensagens': {**AGENT_REPORT['mensagens'], 'parou': 'Vi que você sumiu do app.'},
+        }
         with mock.patch.dict('os.environ', {'ANTHROPIC_API_KEY': 'test-key'}), \
                 mock.patch('public_workouts.owner_report.requests.post', return_value=_agent_reply(report)), \
                 mock.patch(SENDER) as send:
             send_owner_report()
 
         self.assertNotIn('Vi que', send.call_args.kwargs['text_body'])
+        self.assertNotIn('10 dias', send.call_args.kwargs['text_body'])
+        self.assertIn('Comece por quem não treinou.', send.call_args.kwargs['text_body'])
         self.assertIn('Senti sua falta. Tudo bem por aí?', send.call_args.kwargs['text_body'])
 
     def test_refusal_falls_back_to_default(self):

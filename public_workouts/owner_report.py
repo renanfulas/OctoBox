@@ -57,17 +57,21 @@ Não cite prazos nem quantidade de dias.
 treinador falando em primeira pessoa, sem nome e sem gênero.
   - abre: olhou o treino esta semana e não fez nenhum.
   - nunca: tem o plano e nunca fez um treino.
-  - parou: treinava e está há 10 dias ou mais parado.
+  - parou: treinava e faz um bom tempo que não treina.
 - O aluno nunca pode saber que existe IA, relatório ou acompanhamento. Nas \
 mensagens não fale de app, não diga "vi que", "notei" ou "percebi".
 - Use só os números recebidos. Português do Brasil.\
 """
 
+_DEFAULT_PHRASE = 'Comece por quem não treinou.'
 _DEFAULT_MESSAGES = {
     'abre': 'Oi! Ficou alguma dúvida no treino? Me chama que eu ajudo.',
     'nunca': 'Oi! Bora fazer o primeiro treino esta semana?',
     'parou': 'Oi! Senti sua falta. Tudo bem por aí?',
 }
+
+# frase com prazo em dias costuma sair errada: vale a padrão
+_DAY_COUNT_RE = re.compile(r'\d+\s*dias?\b', re.IGNORECASE)
 
 # mensagem que denuncia acompanhamento é trocada pela padrão
 _GIVEAWAY_RE = re.compile(r'\b(apps?|aplicativo|sistema|relat[oó]rio|vi que|notei|percebi)\b', re.IGNORECASE)
@@ -253,6 +257,8 @@ def generate_owner_report_ai(facts: dict) -> dict | None:
         return None
     if not phrase:
         return None
+    if _DAY_COUNT_RE.search(phrase):
+        phrase = _DEFAULT_PHRASE
     return {'frase': phrase, 'mensagens': messages, '_model': data.get('model') or _model()}
 
 
@@ -302,7 +308,7 @@ def build_owner_report_email(*, facts: dict, local: dict, ai_report: dict | None
     total, trained = facts['total'], facts['grupos']['treinaram']
     due = facts['treinos_vencidos_ou_vencendo']
     date_label = local['today'].strftime('%d/%m')
-    phrase = ai_report['frase'] if from_agent else ('Comece por quem não treinou.' if total else 'Nenhum aluno ativo.')
+    phrase = ai_report['frase'] if from_agent else (_DEFAULT_PHRASE if total else 'Nenhum aluno ativo.')
     messages = {
         key: (ai_report or {}).get('mensagens', {}).get(key) or default
         for key, default in _DEFAULT_MESSAGES.items()
