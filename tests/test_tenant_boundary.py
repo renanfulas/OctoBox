@@ -712,7 +712,7 @@ class WebhookIdempotencyPublicSchemaTest(SimpleTestCase):
         get_response = MagicMock(return_value=JsonResponse({}))
         middleware = WebhookIdempotencyMiddleware(get_response)
 
-        with patch('integrations.middleware.WebhookEvent.objects.filter'), \
+        with patch('integrations.middleware.WebhookEvent.objects.filter') as mock_filter, \
              patch('integrations.middleware._webhook_event_table_available', return_value=True), \
              patch('django.db.connection') as mock_conn:
 
