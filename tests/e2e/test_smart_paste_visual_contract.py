@@ -1135,7 +1135,7 @@ def test_weekly_normalization_review_is_explicit_and_mobile_safe(
     ClassSession.objects.create(
         title='Aula da semana normalizada', class_type=ClassType.CROSS, coach=actor,
         scheduled_at=timezone.make_aware(datetime.combine(
-            today + timedelta(days=(7 - today.weekday()) % 7 or 7), datetime.min.time(),
+            today + timedelta(days=(7 - today.weekday()) % 7), datetime.min.time(),
         ).replace(hour=12)),
         duration_minutes=60, capacity=16,
     )
