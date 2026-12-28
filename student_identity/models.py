@@ -32,123 +32,23 @@ from student_identity import email_index_writes
 from model_support.base import TimeStampedModel
 from shared_support.box_runtime import get_box_runtime_slug
 
+from .identity_choices import (
+    StudentIdentityStatus as StudentIdentityStatus,
+    StudentIdentityProvider as StudentIdentityProvider,
+    StudentTransferStatus as StudentTransferStatus,
+    StudentInvitationChannel as StudentInvitationChannel,
+    StudentInvitationType as StudentInvitationType,
+    StudentOnboardingJourney as StudentOnboardingJourney,
+    StudentInvitationDeliveryStatus as StudentInvitationDeliveryStatus,
+    StudentBoxMembershipStatus as StudentBoxMembershipStatus,
+    StudentConsentDocumentKind as StudentConsentDocumentKind,
+    StudentParqOutcome as StudentParqOutcome,
+)
+from .student_lookup import _fetch_student_in_box_schema
+
 
 def _default_box_root_slug() -> str:
     return get_box_runtime_slug()
-
-
-def _fetch_student_in_box_schema(*, student_id, box_id=None, box_root_slug: str = ''):
-    """Sprint 2/4 compatibility shim — busca Student per-tenant a partir do
-    schema correto.
-
-    Models de identity (StudentIdentity, StudentAppInvitation,
-    StudentBoxMembership, StudentTransfer) vivem em SHARED_APPS (public).
-    Student vive em TENANT_APPS (box_xxx). A FK direta foi removida (era
-    cross-schema fragil), entao acessar `obj.student` antes era um JOIN
-    SQL ilegal. Esta funcao ativa o schema do box ANTES do lookup, evitando
-    'relation boxcore_student does not exist' quando o caller esta em
-    public (ex.: OAuth callback pre-auth).
-    """
-    if not student_id:
-        return None
-    from students.models import Student
-    schema_name = ''
-    if box_id:
-        try:
-            from control.models import Box
-            schema_name = Box.objects.values_list('schema_name', flat=True).get(pk=box_id)
-        except Exception:
-            schema_name = ''
-    if not schema_name and box_root_slug:
-        # box_root_slug historicamente armazena o schema_name (ex.: 'box_test')
-        schema_name = box_root_slug
-    if not schema_name:
-        # Sem info de box — tenta no schema corrente (degradacao aceitavel)
-        try:
-            return Student.objects.get(pk=student_id)
-        except Student.DoesNotExist:
-            return None
-    try:
-        from django_tenants.utils import schema_context
-        with schema_context(schema_name):
-            try:
-                return Student.objects.get(pk=student_id)
-            except Student.DoesNotExist:
-                return None
-    except Exception:
-        return None
-
-
-class StudentIdentityStatus(models.TextChoices):
-    PENDING = 'pending', 'Pendente'
-    ACTIVE = 'active', 'Ativa'
-    TRANSFERRED = 'transferred', 'Transferida'
-    BLOCKED = 'blocked', 'Bloqueada'
-
-
-# O corredor de treinos autentica por PublicWorkoutAccount (token de
-# e-mail proprio, ver public_workout_login.py). Nao adicionar provider
-# aqui por causa dele (S1 do CORDA, Onda B1) — isso mudaria o enum que
-# governa o login do app de box, e toda query que assume google|apple
-# passaria a ter um terceiro caso.
-class StudentIdentityProvider(models.TextChoices):
-    GOOGLE = 'google', 'Google'
-    APPLE = 'apple', 'Apple'
-
-
-class StudentTransferStatus(models.TextChoices):
-    REQUESTED = 'requested', 'Solicitada'
-    COMPLETED = 'completed', 'Concluída'
-    CANCELED = 'canceled', 'Cancelada'
-
-
-class StudentInvitationChannel(models.TextChoices):
-    EMAIL = 'email', 'E-mail'
-    WHATSAPP = 'whatsapp', 'WhatsApp'
-
-
-class StudentInvitationType(models.TextChoices):
-    INDIVIDUAL = 'individual', 'Individual'
-    OPEN_BOX = 'open_box', 'Box com aprovação'
-
-
-class StudentOnboardingJourney(models.TextChoices):
-    MASS_BOX_INVITE = 'mass_box_invite', 'Link em massa do box'
-    IMPORTED_LEAD_INVITE = 'imported_lead_invite', 'Lead importado'
-    REGISTERED_STUDENT_INVITE = 'registered_student_invite', 'Aluno já cadastrado'
-
-
-class StudentInvitationDeliveryStatus(models.TextChoices):
-    SENT = 'sent', 'Enviado'
-    FAILED = 'failed', 'Falhou'
-    DELIVERED = 'delivered', 'Entregue'
-    DELAYED = 'delayed', 'Atrasado'
-    BOUNCED = 'bounced', 'Bounce'
-    COMPLAINED = 'complained', 'Reclamado'
-    SUPPRESSED = 'suppressed', 'Suprimido'
-
-
-class StudentBoxMembershipStatus(models.TextChoices):
-    PENDING_APPROVAL = 'pending_approval', 'Aguardando aprovação'
-    ACTIVE = 'active', 'Ativo'
-    INACTIVE = 'inactive', 'Inativo'
-    SUSPENDED_FINANCIAL = 'suspended_financial', 'Suspenso financeiro'
-    REVOKED = 'revoked', 'Revogado'
-    EXPIRED = 'expired', 'Expirado'
-
-
-class StudentConsentDocumentKind(models.TextChoices):
-    WAIVER = 'waiver', 'Termo de responsabilidade'
-    PARQ = 'parq', 'PAR-Q'
-    # Onda B1 do CORDA: cobre IA (parser de treino), transferencia
-    # internacional e retencao de 12 meses — dado de saude do corredor
-    # de treinos (public_workouts/models.py: PublicWorkoutAssessment).
-    HEALTH_DATA = 'health_data', 'Dado de saude'
-
-
-class StudentParqOutcome(models.TextChoices):
-    CLEAR = 'clear', 'Sem risco'
-    FLAGGED = 'flagged', 'Risco sinalizado'
 
 
 class StudentIdentity(email_index_writes.StudentIdentityEmailIndexWriteMixin, TimeStampedModel):

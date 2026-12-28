@@ -281,7 +281,90 @@
     };
   }
 
+  function reviewModel(state, session) {
+    var reviewIndex = session.reviewIndex;
+    var movements = session.movements;
+    if (reviewIndex === null || !movements[reviewIndex]) return null;
+    var movement = movements[reviewIndex];
+    var item = state.overview[reviewIndex];
+    var statusText = 'Concluído · ' + item.done + ' de ' + item.total + (item.total === 1 ? ' série' : ' séries');
+    if (item.status === 'skipped') statusText = 'Exercício pulado';
+    else if (item.status === 'incomplete') statusText = item.done + ' de ' + item.total + ' séries · ' + item.skipped + (item.skipped > 1 ? ' puladas' : ' pulada');
+    else if (item.status !== 'done') statusText = item.done + ' de ' + item.total + ' séries';
+    var extra = null;
+    if (movement.freeform && item.status === 'done' && movement.series.length < 30) extra = { action: 'freeform', label: 'Adicionar outra série' };
+    else if (item.status === 'done' && item.firstPending) extra = { action: 'optional', label: 'Fazer a série opcional' };
+    else if (item.skipped) extra = { action: 'redo', label: 'Fazer as séries puladas agora' };
+    return {
+      movement: movement, status: item.status, statusText: statusText, extra: extra,
+      nextLabel: state.next ? movements[state.next.movementIndex].label : '',
+      sets: movement.series.map(function (series, index) {
+        var setKey = session.key(reviewIndex, index + 1);
+        var entry = session.recorded.has(setKey) ? (session.recordedDetails.get(setKey) || {}) : null;
+        return {
+          key: setKey, label: setShortLabel(movement, index + 1), entry: entry,
+          valueText: entry ? valueText(movement, entry) : (session.skipped.has(setKey) ? 'Pulada' : (series.required ? 'Pendente' : 'Opcional')),
+        };
+      }),
+    };
+  }
+
+  function summaryModel(state, minutes) {
+    var missingParts = [];
+    if (state.missingRequiredSets) {
+      missingParts.push(state.missingRequiredSets + (state.missingRequiredSets === 1 ? ' série obrigatória' : ' séries obrigatórias'));
+    }
+    if (state.missingFreeformMovements) {
+      missingParts.push(state.missingFreeformMovements + (state.missingFreeformMovements === 1 ? ' exercício sem registro' : ' exercícios sem registro'));
+    }
+    return {
+      title: !state.missing ? (state.recordedCount ? 'Treino pronto para finalizar' : 'Registre ao menos uma série')
+        : (state.missing === 1 ? 'Falta ' : 'Faltam ') + missingParts.join(' e ') + ' para finalizar',
+      minutes: minutes, sets: state.recordedCount,
+      doneMovements: state.overview.filter(function (item) { return item.status === 'done'; }).length,
+      totalMovements: state.overview.length,
+      canFinish: state.canFinish,
+      hasPending: !!state.next,
+    };
+  }
+
+  // Carga alvo da Top (#328): só quando o exercício tem séries derivadas da Top.
+  function topTargetModel(step) {
+    if (!step) return null;
+    var movement = step.movement;
+    var derived = movement.series.some(function (row) { return row.top_factor != null; });
+    if (!movement.allowLoad || movement.loadKind === 'fixed_kg' || !derived) return null;
+    return {
+      movementIndex: step.movementIndex,
+      target: movement.topTargetKg == null ? null : movement.topTargetKg,
+      openByDefault: movement.topTargetKg == null && step.series.weight_kg == null,
+    };
+  }
+
+  function viewModel(state, session) {
+    var movements = session.movements;
+    var receiptKey = session.receiptKey;
+    var reviewIndex = session.reviewIndex;
+    var receiptMovement = receiptKey ? movements[Number(receiptKey.split(':')[0])] : null;
+    var progressIndex = session.screen === 'review' && reviewIndex !== null ? reviewIndex
+      : (state.current ? state.current.movementIndex : (receiptMovement ? movements.indexOf(receiptMovement) : null));
+    return {
+      movements: movements, state: state, current: state.current, recordedDetails: session.recordedDetails,
+      dayTitle: session.dayTitle, progressIndex: progressIndex, rest: session.rest, syncText: session.syncText,
+      lastRecordedKey: session.lastRecordedKey,
+      topTarget: topTargetModel(state.current),
+      receipt: receiptMovement && session.recordedDetails.has(receiptKey) ? {
+        movement: receiptMovement, entry: session.recordedDetails.get(receiptKey), sync: session.setSync.get(receiptKey) || 'saved',
+        canAddFreeform: receiptMovement.freeform && receiptMovement.series.length < 30,
+      } : null,
+      review: session.screen === 'review' ? reviewModel(state, session) : null,
+      summary: summaryModel(state, session.minutes),
+      finished: session.ended,
+    };
+  }
+
   window.CurvaGuidedFormat = {
+    viewModel: viewModel,
     ROLE: ROLE, MAX_WEIGHT_KG: MAX_WEIGHT_KG, MAX_REPS: MAX_REPS, decimal: decimal, kg: kg, setLabel: setLabel, setShortLabel: setShortLabel,
     repsText: repsText, metaText: metaText, loadSource: loadSource, weightSource: weightSource,
     ctaText: ctaText, valueText: valueText, rirText: rirText, clock: clock,

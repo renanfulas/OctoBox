@@ -37,7 +37,6 @@ proprio ainda — a tela de assinatura e Onda B3/B4).
 
 from __future__ import annotations
 
-import re
 import json
 import uuid
 import logging
@@ -111,6 +110,8 @@ from public_workouts.stripe_checkout import (
 )
 from shared_support.security import _consume_rate_limit, _get_client_ip
 
+from .public_workout_redirects import _resolve_default_next_for_account, _safe_public_workout_next
+
 logger = logging.getLogger(__name__)
 
 from .oauth_providers import GoogleOAuthProvider, OAuthProviderError
@@ -143,60 +144,6 @@ def _build_public_workout_google_provider() -> GoogleOAuthProvider:
     de /aluno/ — ver oauth_providers.BaseOAuthProvider e
     public_workout_oauth.py."""
     return GoogleOAuthProvider(callback_url_name=_PUBLIC_WORKOUT_GOOGLE_CALLBACK_URL_NAME, callback_url_kwargs={})
-
-
-_PUBLIC_WORKOUT_NEXT_RE = re.compile(r'^/renan/[-a-z0-9]+/?$')
-# Literal exato (nao regex — sem parametro nenhum aqui), somado ao padrao de
-# /renan/<slug> acima: permite que o login redirecione pra anamnese depois
-# do primeiro checkout, sem abrir mao da disciplina de whitelist exata que
-# o resto do arquivo ja documenta (nunca url_has_allowed_host_and_scheme,
-# que aceitaria qualquer path do mesmo host).
-_PUBLIC_WORKOUT_NEXT_LITERALS = ('/treinos/anamnese', '/treinos/anamnese-nutricional', '/treinos/minha-conta')
-
-
-def _safe_public_workout_next(raw: str | None) -> str:
-    """So aceita path exato de /renan/<slug> ou um dos literais whitelisted
-    acima — string vazia pra qualquer outra coisa (ausente, absoluto com
-    host, esquema `javascript:`, rota fora do corredor). Ver PONTOS
-    CRITICOS no topo do arquivo."""
-    candidate = (raw or '').strip()
-    if candidate in _PUBLIC_WORKOUT_NEXT_LITERALS:
-        return candidate
-    return candidate if _PUBLIC_WORKOUT_NEXT_RE.match(candidate) else ''
-
-
-def _resolve_default_next_for_account(account_id: int) -> str:
-    """Quando o link de login chega SEM ?next= explicito — o caso comum de
-    abrir o e-mail direto, sem ter vindo de um /renan/<slug> especifico
-    nesta mesma aba — manda a pessoa direto pro proprio treino, se a conta
-    ja tiver plan_slug atribuido. Achado real (usuario): sem isso, a tela
-    so dizia "login feito, volte pro link do seu treino" e deixava a
-    pessoa perdida.
-
-    Nunca usa dado de request pra montar isso (por isso nao passa por
-    _safe_public_workout_next) — plan_slug vem do proprio banco, resolvido
-    pela conta que acabou de provar posse do e-mail, entao nao ha
-    superficie de redirecionamento aberto aqui pra comecar.
-
-    String vazia (nunca None) quando a conta ainda nao tem slug (ex.: pagou
-    mas ainda esta na fila de ativacao) — nesse caso a tela de confirmacao
-    "login feito" segue sendo o destino certo, nao ha treino pra mostrar
-    ainda.
-    """
-    from public_workouts.models import PublicWorkoutProgram, PublicWorkoutSubscription
-
-    subscription = PublicWorkoutSubscription.objects.filter(account_id=account_id).first()
-    if (
-        subscription is not None
-        and subscription.status == PublicWorkoutSubscriptionStatus.ACTIVE
-        and subscription.plan_slug
-        and (
-            not subscription.requires_login
-            or PublicWorkoutProgram.objects.filter(slug=subscription.plan_slug, is_active=True).exists()
-        )
-    ):
-        return f'/renan/{subscription.plan_slug}'
-    return reverse('public-workout-account')
 
 
 class PublicWorkoutLandingView(TemplateView):

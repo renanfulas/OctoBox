@@ -66,7 +66,6 @@ LINE_CEILINGS = {
     'dashboard/dashboard_snapshot_queries.py': 684,
     'student_app/models.py': 682,
     'operations/workout_editor_actions.py': 670,
-    'student_identity/models.py': 668,
 }
 
 
