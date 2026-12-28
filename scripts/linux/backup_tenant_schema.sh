@@ -61,6 +61,9 @@ for binary in pg_dump pg_restore psql "$PYTHON_BIN" sha256sum; do
   command -v "$binary" >/dev/null 2>&1 || { echo "erro: $binary nao encontrado no PATH" >&2; exit 3; }
 done
 
+# shellcheck source=scripts/linux/pg_client.sh
+source "$SCRIPT_DIR/pg_client.sh"
+
 SCHEMA="box_${SLUG}"
 schema_exists="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$DATABASE" -tAc \
   "SELECT 1 FROM information_schema.schemata WHERE schema_name = '${SCHEMA}'")"
@@ -76,7 +79,12 @@ partial_destination="${destination}.partial"
 manifest="${destination}.manifest.json"
 trap 'rm -f -- "$partial_destination"' EXIT
 
-pg_dump --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$DATABASE" \
+server_version="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$DATABASE" -tAc 'SHOW server_version')"
+server_version_num="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$DATABASE" -tAc 'SHOW server_version_num')"
+# pg_dump do mesmo major do servidor: o arquivo fica legivel pelo pg_restore dele.
+PG_DUMP="$(octobox_pg_bin pg_dump "$((server_version_num / 10000))")"
+
+"$PG_DUMP" --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$DATABASE" \
   --schema "$SCHEMA" --format c --file "$partial_destination"
 if [[ ! -s "$partial_destination" ]]; then
   echo "erro: dump gerado com tamanho zero em ${partial_destination}" >&2
@@ -84,9 +92,7 @@ if [[ ! -s "$partial_destination" ]]; then
 fi
 mv -- "$partial_destination" "$destination"
 
-server_version="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$DATABASE" -tAc 'SHOW server_version')"
-server_version_num="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$DATABASE" -tAc 'SHOW server_version_num')"
-pg_dump_version="$(pg_dump --version)"
+pg_dump_version="$("$PG_DUMP" --version)"
 
 # Catalog metadata contains identifiers and schema structure only; no row contents.
 catalog_json="$(psql -qAt -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$DATABASE" -v tenant_schema="$SCHEMA" <<'SQL'

@@ -1586,11 +1586,16 @@ class StudentAppExperienceTests(TestCase):
             workout=workout, kind=WorkoutBlockKind.WARMUP, title='warmup',
             rounds=3, format_spec='3x', sort_order=1,
         )
+        SessionWorkoutBlock.objects.create(
+            workout=workout, kind=WorkoutBlockKind.STRENGTH, title='strength',
+            rounds=7, format_spec='7 rounds 80%', sort_order=2,
+        )
         response = self.client.get(reverse('student-app-wod'), {'session_id': session.pk})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Aquecimento')
         self.assertNotContains(response, '<h2>warmup</h2>', html=True)
         self.assertEqual(response.context['student_workout_day'].blocks[0].format_label, '3x')
+        self.assertEqual(response.context['student_workout_day'].blocks[1].format_label, '7 rounds 80%')
 
     def test_student_wod_route_renders_published_workout_day(self):
         StudentExerciseMax.objects.create(

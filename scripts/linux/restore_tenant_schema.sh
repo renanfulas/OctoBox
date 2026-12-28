@@ -91,7 +91,11 @@ if [[ ! -s "$TENANT_MANIFEST" || ! -s "$BASE_MANIFEST" ]]; then
 fi
 
 target_server_version_num="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$ADMIN_DATABASE" -tAc 'SHOW server_version_num')"
-pg_restore_version="$(pg_restore --version)"
+# shellcheck source=scripts/linux/pg_client.sh
+source "$SCRIPT_DIR/pg_client.sh"
+PG_RESTORE="$(octobox_pg_restore_for "$((target_server_version_num / 10000))" \
+  "$BASE_BACKUP_FILE" "$TENANT_BACKUP_FILE")"
+pg_restore_version="$("$PG_RESTORE" --version)"
 python3 "$SCRIPT_DIR/tenant_backup_manifest.py" verify-restore \
   --tenant-dump "$TENANT_BACKUP_FILE" --tenant-manifest "$TENANT_MANIFEST" \
   --base-dump "$BASE_BACKUP_FILE" --base-manifest "$BASE_MANIFEST" \
@@ -100,8 +104,8 @@ python3 "$SCRIPT_DIR/tenant_backup_manifest.py" verify-restore \
   --pg-restore-version "$pg_restore_version"
 
 # Recheck archive readability before allocating the isolated database.
-pg_restore --list "$BASE_BACKUP_FILE" >/dev/null
-pg_restore --list "$TENANT_BACKUP_FILE" >/dev/null
+"$PG_RESTORE" --list "$BASE_BACKUP_FILE" >/dev/null
+"$PG_RESTORE" --list "$TENANT_BACKUP_FILE" >/dev/null
 
 db_exists="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$ADMIN_DATABASE" -tAc \
   "SELECT 1 FROM pg_database WHERE datname = '${TARGET_DATABASE}'")"
@@ -116,7 +120,7 @@ createdb --host "$HOST" --port "$PORT" --username "$USER_NAME" \
 
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "restaurando base full (dados public compartilhados e schemas)"
-pg_restore --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$TARGET_DATABASE" \
+"$PG_RESTORE" --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$TARGET_DATABASE" \
   --exit-on-error --no-owner --no-acl --no-tablespaces "$BASE_BACKUP_FILE"
 
 # A tenant-only dump cannot recreate FKs or views owned by another schema.
@@ -146,7 +150,7 @@ psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$TARGET_DATABASE" -v ON_ERROR_STO
   -c "CREATE SCHEMA \"${SCHEMA}\""
 
 echo "restaurando tenant ${SCHEMA} sobre a base compartilhada isolada"
-pg_restore --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$TARGET_DATABASE" \
+"$PG_RESTORE" --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$TARGET_DATABASE" \
   --schema "$SCHEMA" --exit-on-error --no-owner --no-acl --no-tablespaces "$TENANT_BACKUP_FILE"
 
 table_count="$(psql -h "$HOST" -p "$PORT" -U "$USER_NAME" -d "$TARGET_DATABASE" -tAc \

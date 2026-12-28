@@ -13,7 +13,9 @@ fi
 : "${OCTOBOX_APP_GROUP:=octobox}"
 : "${OCTOBOX_APP_HOME:=/srv/octobox}"
 : "${OCTOBOX_DOMAIN:=app.octoboxfit.com.br}"
-: "${OCTOBOX_LFS_URL:=https://github.com/renanfulas/OctoBox.git/info/lfs}"
+# Repositório privado: o usuário da aplicação lê o GitHub por uma deploy key (SSH).
+: "${OCTOBOX_REPO_URL:=git@github.com:renanfulas/OctoBox.git}"
+: "${OCTOBOX_LFS_URL:=ssh://git@github.com/renanfulas/OctoBox.git}"
 LFS_POINTER='^version https://git-lfs.github.com/spec/v1'
 
 TARGET_SHA=""
@@ -217,10 +219,10 @@ echo "== OctoBOX Release Deploy =="
 echo "Target SHA: ${TARGET_SHA}"
 echo "Current SHA: ${current_sha:-none}"
 
-git_as_app fetch --no-tags https://github.com/renanfulas/OctoBox.git "${TARGET_SHA}"
+git_as_app fetch --no-tags "${OCTOBOX_REPO_URL}" "${TARGET_SHA}"
 resolved_sha="$(git_as_app rev-parse "${TARGET_SHA}^{commit}")"
 [[ "${resolved_sha}" == "${TARGET_SHA}" ]] || { echo "SHA resolvido não corresponde ao alvo." >&2; exit 1; }
-main_sha="$(git_as_app ls-remote https://github.com/renanfulas/OctoBox.git refs/heads/main | awk 'NR == 1 {print $1}')"
+main_sha="$(git_as_app ls-remote "${OCTOBOX_REPO_URL}" refs/heads/main | awk 'NR == 1 {print $1}')"
 [[ "${main_sha}" == "${TARGET_SHA}" ]] || { echo "Release obsoleta: origin/main=${main_sha}, alvo=${TARGET_SHA}." >&2; exit 1; }
 
 guard_existing_release

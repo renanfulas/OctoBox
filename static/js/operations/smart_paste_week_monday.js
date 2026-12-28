@@ -95,6 +95,8 @@ A abertura usa o toque no input nativo renderizado pelo template.
       }
 
       textField.dispatchEvent(new Event('input', { bubbles: true }));
+      // O rascunho usa a segunda-feira final como chave, inclusive na troca pelo calendário.
+      textField.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
     picker.addEventListener('change', function () {

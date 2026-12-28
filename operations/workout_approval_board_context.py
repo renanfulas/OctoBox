@@ -15,6 +15,7 @@ PONTOS CRITICOS:
 """
 
 from django.urls import reverse
+from django.utils import timezone
 
 from shared_support.page_payloads import build_page_assets, build_page_hero, build_page_payload
 
@@ -118,7 +119,7 @@ def _build_approval_inbox_items(pending_workouts):
             {
                 'workout_id': workout.id,
                 'session_title': workout.session.title,
-                'session_label': workout.session.scheduled_at.strftime('%d/%m %H:%M'),
+                'session_label': timezone.localtime(workout.session.scheduled_at).strftime('%d/%m %H:%M'),
                 'coach_label': workout.session.coach.get_full_name() or workout.session.coach.username
                 if workout.session.coach
                 else 'Sem coach',
