@@ -514,7 +514,7 @@ PUBLIC_WORKOUT_STAFF_ALERT_EMAILS = env_list(
 )
 # Relatório semanal do agente sobre o analytics (public_workouts/owner_report.py).
 CURVA_OWNER_REPORT_EMAILS = env_list('CURVA_OWNER_REPORT_EMAILS', 'renanfulas@outlook.com')
-CURVA_OWNER_REPORT_MODEL = env_str('CURVA_OWNER_REPORT_MODEL', 'claude-opus-5-5')
+CURVA_OWNER_REPORT_MODEL = env_str('CURVA_OWNER_REPORT_MODEL', 'claude-haiku-5-5')
 # Contas de teste fora do analytics/relatório (aguardando pagamento já sai sozinho).
 CURVA_ANALYTICS_EXCLUDED_EMAILS = env_list('CURVA_ANALYTICS_EXCLUDED_EMAILS', 'renanfulas@outlook.com')
 # Login proprio da area interna do Curva (public_workouts/staff_auth.py e

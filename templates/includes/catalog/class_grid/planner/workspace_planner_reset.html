@@ -1,0 +1,18 @@
+{% comment %}Excluir afeta toda a grade, independentemente dos filtros ou do período digitado.{% endcomment %}
+<div class="planner-reset">
+    <button type="button" class="planner-delete" aria-haspopup="dialog" aria-controls="planner-reset-dialog" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        Excluir grade inteira
+    </button>
+    <dialog id="planner-reset-dialog" aria-labelledby="planner-reset-title" aria-describedby="planner-reset-warning">
+        <h2 id="planner-reset-title">Excluir a grade inteira?</h2>
+        <p id="planner-reset-warning">Isso exclui as aulas de todos os períodos e modalidades deste box. Não é possível desfazer. Se houver reservas ou presenças, nenhuma aula será excluída.</p>
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="return_query" value="{{ page.behavior.current_query_string }}">
+            <input type="hidden" name="form_kind" value="planner-reset">
+            <button type="button" class="planner-cancel" autofocus>Cancelar</button>
+            <button type="submit" class="planner-confirm">Excluir grade inteira</button>
+        </form>
+    </dialog>
+</div>

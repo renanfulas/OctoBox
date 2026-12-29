@@ -62,8 +62,8 @@ def _week_of_classes(coach):
     ensure_default_workout_programs()
     program = WorkoutProgram.objects.get(slug='crossfit')
     today = timezone.localdate()
-    # Na segunda-feira, o Smart Paste abre a semana de hoje.
-    monday = today + timedelta(days=(7 - today.weekday()) % 7)
+    # A primeira aula precisa estar no futuro mesmo quando o teste roda na segunda à noite.
+    monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
     for day in range(6):
         for hour in ((7, 12, 19) if day < 5 else (9,)):
             ClassSession.objects.create(
@@ -74,6 +74,19 @@ def _week_of_classes(coach):
                 duration_minutes=60, capacity=16,
             )
     return monday
+
+
+def _select_week(page, monday):
+    page.locator('input[name="week_start"]').fill(monday.strftime('%d/%m/%Y'))
+
+
+def _submit_delivery(page, button):
+    # O HTMX só substitui a semana depois que o servidor termina a operação em lote.
+    with page.expect_response(
+        lambda response: response.request.method == 'POST' and response.url.endswith('/operacao/wod/paste/')
+    ) as result:
+        button.click()
+    assert result.value.ok, result.value.status
 
 
 def _assert_page_is_sound(page, name):
@@ -145,6 +158,7 @@ def test_week_from_paste_to_student(browser: Browser, live_server, e2e_owner_cre
         # 1. Colar
         page.goto(f'{live_server.url}/operacao/wod/paste/')
         expect(heading).to_have_text('Cole o treino da semana')
+        _select_week(page, monday)
         page.locator('[name=source_text]').fill(REAL_WEEK)
         _assert_page_is_sound(page, f'{view}-1-colar')
         page.locator('[name=workout_program]').select_option(label='CrossFit')
@@ -194,7 +208,7 @@ def test_week_from_paste_to_student(browser: Browser, live_server, e2e_owner_cre
             send.click()
         page.unroute('**/operacao/wod/paste/', commit_then_drop)
         assert _statuses() == [SessionWorkoutStatus.PENDING_APPROVAL] * 15
-        send.click()
+        _submit_delivery(page, send)
         expect(heading).to_have_text('Treino enviado para 15 aulas')
         assert SessionWorkout.objects.count() == 15
         _assert_page_is_sound(page, f'{view}-4-pronto')
@@ -203,16 +217,16 @@ def test_week_from_paste_to_student(browser: Browser, live_server, e2e_owner_cre
         assert SessionWorkout.objects.count() == 15
 
         # 4. Desfazer devolve para a conferência com o ajuste
-        page.get_by_role('button', name='Desfazer envio').click()
+        _submit_delivery(page, page.get_by_role('button', name='Desfazer envio'))
         expect(heading).to_have_text('Confira a semana')
         expect(page.get_by_role('button', name='6 back squat')).to_be_visible()
         _assert_page_is_sound(page, f'{view}-5-desfeito')
         assert not SessionWorkout.objects.exists()
-        page.get_by_role('button', name='Enviar para 15 aulas').click()
+        _submit_delivery(page, send)
         expect(heading).to_have_text('Treino enviado para 15 aulas')
 
         # 5. Aprovar
-        page.get_by_role('button', name='Aprovar 15 aulas').click()
+        _submit_delivery(page, page.get_by_role('button', name='Aprovar 15 aulas'))
         expect(heading).to_have_text('Os alunos já veem os treinos')
         _assert_page_is_sound(page, f'{view}-6-publicado')
         assert _statuses() == [SessionWorkoutStatus.PUBLISHED] * 15
@@ -225,7 +239,7 @@ def test_week_from_paste_to_student(browser: Browser, live_server, e2e_owner_cre
         _edit_line(page, '60 bjo', '50 burpee')
         expect(page.locator('.wod-week__bar')).to_contain_text('3 aulas já publicadas saem do app dos alunos')
         _assert_page_is_sound(page, f'{view}-7-corrigir-dia')
-        page.get_by_role('button', name='Reenviar para 3 aulas').click()
+        _submit_delivery(page, page.get_by_role('button', name='Reenviar para 3 aulas'))
         expect(heading).to_have_text('3 aulas esperam aprovação')
         _assert_page_is_sound(page, f'{view}-8-reenviado')
         assert _statuses().count(SessionWorkoutStatus.PENDING_APPROVAL) == 3
@@ -267,10 +281,11 @@ def test_week_from_paste_to_student(browser: Browser, live_server, e2e_owner_cre
 
 def test_pending_line_blocks_delivery_and_saved_load_matches_student(page: Page, live_server, e2e_owner_credentials):
     coach = get_user_model().objects.get(username=e2e_owner_credentials['username'])
-    _week_of_classes(coach)
+    monday = _week_of_classes(coach)
     page.set_viewport_size({'width': 375, 'height': 812})
     _login(page, live_server, e2e_owner_credentials, 'dark')
     page.goto(f'{live_server.url}/operacao/wod/paste/?novo=1')
+    _select_week(page, monday)
     page.locator('[name=workout_program]').select_option(label='CrossFit')
     page.locator('[name=source_text]').fill('Segunda\nForça\n5 back squat 75%\nWOD\n10 burpees')
     page.get_by_role('button', name='Organizar a semana').click()
@@ -289,8 +304,8 @@ def test_pending_line_blocks_delivery_and_saved_load_matches_student(page: Page,
     expect(page.locator('.wod-week__bar')).to_contain_text('depois da aprovação')
     _edit_line(page, '10 burpees', '20 burpees')
     _edit_line(page, '5 back squat', '5 back squat')
-    send.click()
-    page.get_by_role('button', name='Aprovar 3 aulas').click()
+    _submit_delivery(page, send)
+    _submit_delivery(page, page.get_by_role('button', name='Aprovar 3 aulas'))
     expect(page.locator('#wod-week-title')).to_have_text('Os alunos já veem os treinos')
     _open_student_wod(page, live_server, ClassSession.objects.order_by('scheduled_at').first())
     expect(page.locator('body')).to_contain_text('20 burpees')
@@ -300,10 +315,11 @@ def test_pending_line_blocks_delivery_and_saved_load_matches_student(page: Page,
 
 def test_doubts_are_resolved_in_place(page: Page, live_server, e2e_owner_credentials):
     coach = get_user_model().objects.get(username=e2e_owner_credentials['username'])
-    _week_of_classes(coach)
+    monday = _week_of_classes(coach)
     page.set_viewport_size({'width': 390, 'height': 844})
     _login(page, live_server, e2e_owner_credentials, 'light')
     page.goto(f'{live_server.url}/operacao/wod/paste/')
+    _select_week(page, monday)
     page.locator('[name=source_text]').fill('Segunda\nWod\n10 zumbi walk\n12 flutter xpto\n400 run')
     page.locator('[name=workout_program]').select_option(label='CrossFit')
     page.get_by_role('button', name='Organizar a semana').click()
@@ -376,6 +392,7 @@ def test_text_copied_from_whatsapp_needs_no_fixing(browser: Browser, live_server
     try:
         _login(page, live_server, e2e_owner_credentials, theme)
         page.goto(f'{live_server.url}/operacao/wod/paste/?novo=1')
+        _select_week(page, monday_date)
         page.locator('[name=source_text]').fill(WHATSAPP_WEEK)
         page.locator('[name=workout_program]').select_option(label='CrossFit')
         page.get_by_role('button', name='Organizar a semana').click()
@@ -395,6 +412,7 @@ def test_text_copied_from_whatsapp_needs_no_fixing(browser: Browser, live_server
 
         # Sem dia no texto: a tela pergunta e soma a resposta à semana já colada
         page.goto(f'{live_server.url}/operacao/wod/paste/?novo=1')
+        _select_week(page, monday_date)
         page.locator('[name=source_text]').fill("AMRAP 12'\n10 burpees\n15 wall balls")
         page.locator('[name=workout_program]').select_option(label='CrossFit')
         page.get_by_role('button', name='Organizar a semana').click()
@@ -414,8 +432,8 @@ def test_text_copied_from_whatsapp_needs_no_fixing(browser: Browser, live_server
 
         # O aluno recebe a semana do WhatsApp com níveis separados e medidas sem "reps"
         page.get_by_role('button', name='Organizar a semana').click()
-        page.get_by_role('button', name='Enviar para 9 aulas').click()
-        page.get_by_role('button', name='Aprovar 9 aulas').click()
+        _submit_delivery(page, page.get_by_role('button', name='Enviar para 9 aulas'))
+        _submit_delivery(page, page.get_by_role('button', name='Aprovar 9 aulas'))
         expect(heading).to_have_text('Os alunos já veem os treinos')
         sessions = [ClassSession.objects.filter(scheduled_at__date=monday_date + timedelta(days=day)).first() for day in (0, 1)]
         _open_student_wod(page, live_server, sessions[0])

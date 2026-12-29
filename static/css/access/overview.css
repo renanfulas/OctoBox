@@ -285,7 +285,7 @@ body[data-theme="dark"] .access-profile-item__email-warning {
 }
 
 .access-role-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
 }
 
@@ -500,8 +500,7 @@ body[data-theme="dark"] .access-role-card {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .access-overview-card--manage .operation-focus-list,
-    .access-role-grid {
+    .access-overview-card--manage .operation-focus-list {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
