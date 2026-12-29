@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Escolha explicita dos binarios cliente do PostgreSQL (use com `source`).
 #
-# Por que existe: a VPS tem clientes 14 e 16 lado a lado. O pg_wrapper do
-# Debian/Ubuntu escolhe a versao pelo contexto (com --host usa a mais nova; sem
-# --host usa a do cluster padrao). Isso gerava dumps no formato 16 de um servidor
-# 14, que o `pg_restore --list` do restore nao conseguia ler.
+# Por que existe: um servidor pode ter clientes de varios majors lado a lado. O
+# pg_wrapper do Debian/Ubuntu escolhe a versao pelo contexto (com --host usa a
+# mais nova; sem --host usa a do cluster padrao). Isso pode gerar um dump em
+# formato mais novo que o do servidor, que o `pg_restore --list` do servidor
+# nao consegue ler.
 
 : "${OCTOBOX_PG_ROOT:=/usr/lib/postgresql}"
 

@@ -9,7 +9,7 @@ POR QUE ELE EXISTE:
 O QUE ESTE ARQUIVO FAZ:
 1. Verifica se o PowerShell esta elevado como administrador.
 2. Repara ou instala o Visual C++ Runtime 2015-2022 via winget.
-3. Instala PostgreSQL 15 com command line tools, se necessario.
+3. Instala PostgreSQL 16 com command line tools, se necessario.
 4. Instala Redis local, se necessario.
 5. Garante os bancos `octobox_homolog` e `octobox_restore_test`.
 6. Gera um `.env.homolog.local` com DATABASE_URL, REDIS_URL e chaves basicas.
@@ -21,7 +21,7 @@ PONTOS CRITICOS:
 #>
 
 param(
-    [string]$PostgresPackage = "postgresql15",
+    [string]$PostgresPackage = "postgresql16",
     [string]$RedisPackage = "redis",
     [string]$PostgresUser = "postgres",
     [string]$PostgresPassword = "OctoBoxHomolog2026!",
@@ -75,8 +75,8 @@ function Ensure-WingetPackage {
 
 function Add-PostgresBinToPath {
     $candidateRoots = @(
-        "C:\Program Files\PostgreSQL\15\bin",
         "C:\Program Files\PostgreSQL\16\bin",
+        "C:\Program Files\PostgreSQL\15\bin",
         "C:\Program Files\PostgreSQL\17\bin",
         "C:\Program Files\PostgreSQL\18\bin"
     )

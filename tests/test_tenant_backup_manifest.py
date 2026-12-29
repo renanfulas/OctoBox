@@ -100,12 +100,23 @@ def test_restore_pair_rejects_incoming_foreign_keys_owned_by_a_neighbor(tmp_path
         )
 
 
+def test_restore_pair_accepts_a_newer_target_major(tmp_path):
+    tenant_dump, tenant_manifest, base_dump, base_manifest = _archives(tmp_path)
+
+    verify_restore_pair(
+        tenant_dump=tenant_dump, tenant_manifest_path=tenant_manifest,
+        base_dump=base_dump, base_manifest_path=base_manifest,
+        expected_schema='box_alpha', target_database='octobox_restore_upgrade',
+        target_server_version_num=160010, pg_restore_version='pg_restore 16.10',
+    )
+
+
 @pytest.mark.parametrize(
     ('target_database', 'schema', 'target_version', 'restore_version', 'message'),
     [
         ('octobox_control', 'box_alpha', 150019, 'pg_restore 15.19', 'prefix'),
         ('octobox_restore_run2', 'box_other', 150019, 'pg_restore 15.19', 'slug/schema'),
-        ('octobox_restore_run3', 'box_alpha', 160001, 'pg_restore 15.19', 'major'),
+        ('octobox_restore_run3', 'box_alpha', 140012, 'pg_restore 15.19', 'major'),
         ('octobox_restore_run4', 'box_alpha', 150019, 'pg_restore 14.0', 'major'),
     ],
 )

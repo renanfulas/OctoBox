@@ -168,8 +168,9 @@ o box eram a mesma coisa. Com dois ou mais clientes pagantes, deixam de ser.
 ### Precondicoes
 
 1. dump full e dump tenant do mesmo banco de origem, cada um com manifesto e SHA-256 válidos
-2. PostgreSQL/`pg_restore` de major compatível com os dois manifestos; `pg_dump`, `pg_restore`,
-   `psql`, `createdb`, Python 3 e `sha256sum` disponíveis
+2. PostgreSQL/`pg_restore` de major compatível com os dois manifestos (o destino pode ser mais
+   novo que a origem, nunca mais antigo); `pg_dump`, `pg_restore`, `psql`, `createdb`,
+   Python 3 e `sha256sum` disponíveis
 3. capacidade de criar um banco novo `octobox_restore_<run-id>` a partir de `template0`, com role
    que possa instalar as extensões listadas no manifesto
 4. laboratório restrito: o dump full pode conter PII de vários boxes; não abrir porta pública,
