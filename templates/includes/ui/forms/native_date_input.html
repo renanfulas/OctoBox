@@ -1,0 +1,10 @@
+{% comment %}O toque chega diretamente ao input nativo, inclusive no Safari. O campo de texto associado envia o valor.{% endcomment %}
+<input
+    type="date"
+    id="{{ picker_id }}"
+    class="native-date-input{% if picker_class %} {{ picker_class }}{% endif %}"
+    value="{{ picker_value }}"
+    aria-label="{{ picker_aria_label }}"
+    {% if picker_min %}min="{{ picker_min }}"{% endif %}
+    {% if picker_max %}max="{{ picker_max }}"{% endif %}
+>
