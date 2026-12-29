@@ -1,16 +1,13 @@
-{% load static %}<!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>{{ student_label }} — Curva</title>
-<link rel="stylesheet" href="{% static 'css/public_workouts/account.css' %}">
-<link rel="stylesheet" href="{% static 'css/public_workouts/staff_ops.css' %}">
-</head>
-<body class="curva-ops">
+{% extends 'public_workouts/coach/_base.html' %}
+{% block page_title %}{{ student_label }} — Curva{% endblock %}
+{% block body %}
 <main class="curva-ops-shell">
   <header class="curva-ops-topbar">
     <a href="{% url 'public-workout-coach-roster' %}" class="curva-ops-brand">Cur<span>va</span> · operação</a>
     <nav class="curva-ops-nav">
       <a href="{% url 'public-workout-activation-queue' %}">Fila de ativação</a>
       <a href="{% url 'public-workout-coach-roster' %}">Alunos</a>
+      <a href="{% url 'public-workout-coach-analytics' %}">Analytics</a>
     </nav>
     <div class="curva-ops-user">
       <span>{{ staff_username }}</span>
@@ -32,12 +29,10 @@
       {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="curva-ops-whatsapp-button curva-ops-whatsapp-button--lg">Chamar no WhatsApp</a>
       {% else %}<span class="curva-ops-meta">Sem WhatsApp cadastrado — adicione em <a href="{% url 'admin:public_workouts_publicworkoutaccount_change' account.pk %}">Contas (admin)</a>.</span>{% endif %}
       {% if subscription %}
-      <form method="post" class="curva-ops-inline-form">{% csrf_token %}
-        <button type="submit" class="curva-ops-secondary-button">Gerar novo rascunho de treino</button>
-      </form>
+      <a href="{% url 'public-workout-coach-program' account.pk %}" class="curva-ops-primary-button">Montar treino</a>
       {% endif %}
     </div>
-    {% if pending_draft %}<p class="curva-ops-meta">Já existe um rascunho aguardando revisão — <a href="{% url 'admin:public_workouts_publicworkoutprogramdraft_change' pending_draft.pk %}">revisar no admin</a>.</p>{% endif %}
+    {% if pending_draft and subscription %}<p class="curva-ops-meta">Há um rascunho aguardando revisão — <a href="{% url 'public-workout-coach-program' account.pk %}">revisar e publicar</a>.</p>{% endif %}
   </section>
 
   <section class="curva-ops-card" aria-label="Evolução por movimento">
@@ -119,4 +114,4 @@
     {% if subscription %}{% if plan_slug %} · {% endif %}<a href="{% url 'admin:public_workouts_publicworkoutsubscription_change' subscription.pk %}">Editar assinatura no admin</a>{% endif %}
   </p>
 </main>
-</body></html>
+{% endblock %}

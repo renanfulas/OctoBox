@@ -120,10 +120,39 @@ class WodMovementLearnedAlias(TimeStampedModel):
         return f'{self.raw_text_sample} → {self.movement_slug}'
 
 
+class MuscleWikiExercise(TimeStampedModel):
+    """Catalogo local de exercicios do musclewiki.com (semeado por scrape_musclewiki_catalog).
+
+    Existe pra resolver o mesmo gargalo que WodMovementLearnedAlias resolve do outro
+    lado (CrossFit/boxes): procurar manualmente no site a cada exercicio novo do
+    corredor Curva. Vive aqui, nao em public_workouts, pela mesma razao do alias —
+    e vocabulario universal de exercicio (nome, slug, URL, musculos), nao dado de
+    negocio de uma box nem do corredor especificamente. Outro consumidor (ex.:
+    student_app.MovementLibrary) pode usar a mesma base depois sem duplicar scrape.
+
+    NUNCA escrito por fluxo de IA/usuario final — so pelo management command de
+    scrape. `fuzzy_match_candidates` (musclewiki_catalog.py) le daqui pra sugerir
+    candidatos no admin; a decisao de qual link usar continua sempre humana.
+    """
+    slug = models.SlugField(max_length=120, unique=True, db_index=True)
+    name = models.CharField(max_length=160)
+    name_alternative = models.CharField(max_length=200, blank=True)
+    url = models.URLField(max_length=300)
+    muscle_groups = models.JSONField(default=list, blank=True)
+    last_scraped_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
 __all__ = [
     'KnowledgeChunk',
     'KnowledgeChunkEmbedding',
     'KnowledgeDocument',
     'KnowledgeSourceKind',
+    'MuscleWikiExercise',
     'WodMovementLearnedAlias',
 ]

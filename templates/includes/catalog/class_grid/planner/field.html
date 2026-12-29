@@ -1,0 +1,7 @@
+{% comment %}Rótulo, ajuda e erro de um campo do planejador.{% endcomment %}
+<div class="planner-field">
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {{ field }}
+    {% if field.help_text %}<small id="{{ field.id_for_label }}_helptext">{{ field.help_text }}</small>{% endif %}
+    {% if field.errors %}<span class="form-error" id="{{ field.id_for_label }}_error">{{ field.errors|join:" " }}</span>{% endif %}
+</div>

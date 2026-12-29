@@ -1,0 +1,7 @@
+{% load static %}{% comment %}
+"Ver como aluno" no app do treinador: só navegação e gráficos. Nada que
+registre carga, envie dados ou instale service worker.
+{% endcomment %}
+<script src="{% static 'js/public_workouts/workout-shell.js' %}?v={{ asset_version }}" defer></script>
+<script src="{% static 'js/public_workouts/workout-curve.js' %}?v={{ asset_version }}" defer></script>
+<script src="{% static 'js/core/shell.js' %}?v={{ asset_version }}" defer></script>

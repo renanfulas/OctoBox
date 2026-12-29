@@ -1,16 +1,13 @@
-{% load static %}<!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Alunos — Curva</title>
-<link rel="stylesheet" href="{% static 'css/public_workouts/account.css' %}">
-<link rel="stylesheet" href="{% static 'css/public_workouts/staff_ops.css' %}">
-</head>
-<body class="curva-ops">
+{% extends 'public_workouts/coach/_base.html' %}
+{% block page_title %}Alunos — Curva{% endblock %}
+{% block body %}
 <main class="curva-ops-shell">
   <header class="curva-ops-topbar">
     <a href="{% url 'public-workout-coach-roster' %}" class="curva-ops-brand">Cur<span>va</span> · operação</a>
     <nav class="curva-ops-nav">
       <a href="{% url 'public-workout-activation-queue' %}">Fila de ativação</a>
       <a href="{% url 'public-workout-coach-roster' %}" aria-current="page">Alunos</a>
+      <a href="{% url 'public-workout-coach-analytics' %}">Analytics</a>
     </nav>
     <div class="curva-ops-user">
       <span>{{ staff_username }}</span>
@@ -24,11 +21,18 @@
     <p>{{ hero.copy }}</p>
   </section>
 
-  <section class="curva-ops-stats" aria-label="Resumo de risco">
+  <section class="curva-ops-card curva-ops-push" data-coach-push data-url="{% url 'public-workout-coach-push' %}" data-sw="{% url 'public-workout-coach-sw' %}">
+    {% csrf_token %}
+    <p class="curva-ops-meta" role="status" aria-live="polite">Avisos de treino finalizado neste aparelho.</p>
+    <button type="button" class="curva-ops-secondary-button" hidden></button>
+  </section>
+
+  <section class="curva-ops-stats has-five" aria-label="Resumo de risco">
     <article class="curva-ops-stat is-danger"><span>Alto risco</span><strong>{{ risk_summary.high }}</strong></article>
     <article class="curva-ops-stat is-warning"><span>De olho</span><strong>{{ risk_summary.medium }}</strong></article>
     <article class="curva-ops-stat is-success"><span>Indo bem</span><strong>{{ risk_summary.healthy }}</strong></article>
-    <article class="curva-ops-stat"><span>Renovando em 7 dias</span><strong>{{ risk_summary.renewing_soon }}</strong></article>
+    <article class="curva-ops-stat"><span>Pagamento renova em 7 dias</span><strong>{{ risk_summary.renewing_soon }}</strong></article>
+    <article class="curva-ops-stat is-warning"><span>Bloco pede versão nova</span><strong>{{ risk_summary.block_due }}</strong></article>
   </section>
 
   <section class="curva-risk-radar" aria-label="Quem precisa de atenção agora">
@@ -123,4 +127,5 @@
 
   <p class="curva-ops-footer">Sem WhatsApp cadastrado? Preencha em <a href="{% url 'admin:public_workouts_publicworkoutaccount_changelist' %}">Contas (admin)</a>.</p>
 </main>
-</body></html>
+{% endblock %}
+{% block extra_scripts %}<script src="{% load static %}{% static 'js/public_workouts/coach-push.js' %}"></script>{% endblock %}

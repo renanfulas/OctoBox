@@ -100,9 +100,10 @@ class CurvaStaffLoginView(TemplateView):
         request.session.cycle_key()
         request.session[SESSION_KEY] = username
         # SESSION_COOKIE_AGE global e' 30min (pensado pro admin do OctoBox
-        # B2B) — curto demais pra Renan/Giovanna deixarem a fila aberta
-        # trabalhando no dia. Mesmo prazo do cockpit de analytics (8h).
-        request.session.set_expiry(8 * 60 * 60)
+        # B2B) — curto demais pro app do treinador no celular, aberto varias
+        # vezes por semana. Desativar a credencial no Admin ainda derruba a
+        # sessao na requisicao seguinte (is_staff_authenticated).
+        request.session.set_expiry(30 * 24 * 60 * 60)
         return redirect(_safe_next_url(request) or reverse('public-workout-activation-queue'))
 
 
@@ -232,8 +233,11 @@ class CoachStudentRosterView(CurvaStaffLoginRequiredMixin, ListView):
     context_object_name = 'rows'
 
     def get_queryset(self):
+        from .coach_analytics import student_subscriptions
+
+        # Mesmo recorte do analytics: aguardando pagamento e conta de teste não são aluno.
         return (
-            PublicWorkoutSubscription.objects.exclude(status=PublicWorkoutSubscriptionStatus.CANCELED)
+            student_subscriptions()
             .select_related('account')
             .order_by('account_id')
         )
@@ -241,7 +245,8 @@ class CoachStudentRosterView(CurvaStaffLoginRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         from student_app.views.public_workout_views import PUBLIC_WORKOUT_LIBRARY
 
-        from .risk_signals import compute_student_risk
+        from .periodization import block_position
+        from .risk_signals import BLOCK_ENDING_SOON_DAYS, compute_student_risk
         from .services import build_weekly_review
 
         context = super().get_context_data(**kwargs)
@@ -263,6 +268,12 @@ class CoachStudentRosterView(CurvaStaffLoginRequiredMixin, ListView):
         ):
             sessions_this_week_by_account.setdefault(account_id, set()).add(performed_on)
 
+        active_payload_by_slug = dict(
+            PublicWorkoutProgram.objects.filter(
+                is_active=True, slug__in={row.plan_slug for row in rows if row.plan_slug},
+            ).values_list('slug', 'payload')
+        )
+
         today = timezone.localdate()
         for row in rows:
             plan = PUBLIC_WORKOUT_LIBRARY.get(row.plan_slug or '')
@@ -283,6 +294,9 @@ class CoachStudentRosterView(CurvaStaffLoginRequiredMixin, ListView):
                 (timezone.localtime(row.current_period_end).date() - today).days
                 if row.current_period_end else None
             )
+            row.block_position = block_position(
+                active_payload_by_slug.get(row.plan_slug or ''), today=today,
+            )
             risk = compute_student_risk(
                 days_since_last_workout=row.days_since_last_workout,
                 declining_movements=weekly_review['declining_movements'],
@@ -290,6 +304,7 @@ class CoachStudentRosterView(CurvaStaffLoginRequiredMixin, ListView):
                 tracked_movement_count=len(weekly_review['trends_by_movement']),
                 subscription_status=row.status,
                 days_until_renewal=row.days_until_renewal,
+                days_until_block_end=row.block_position.days_until_end if row.block_position else None,
             )
             row.risk_level = risk.level
             row.risk_reasons = risk.reasons
@@ -316,11 +331,44 @@ class CoachStudentRosterView(CurvaStaffLoginRequiredMixin, ListView):
                 1 for row in rows
                 if row.days_until_renewal is not None and 0 <= row.days_until_renewal <= 7
             ),
+            # Bloco na ultima semana OU ja repetindo: pede versao nova.
+            'block_due': sum(
+                1 for row in rows
+                if row.block_position is not None
+                and row.block_position.days_until_end <= BLOCK_ENDING_SOON_DAYS
+            ),
         }
         context['hero'] = build_page_hero(
             eyebrow='Curva · alunos',
             title='Evolução dos alunos',
             copy='Quem treinou, quando, e quem pode estar sumindo — tudo numa tela só.',
+            heading_level='h1',
+        )
+        context['staff_username'] = self.request.session.get(SESSION_KEY, '')
+        return context
+
+
+class CoachAnalyticsView(CurvaStaffLoginRequiredMixin, TemplateView):
+    """Analytics do treino dos alunos: adesao, uso do app (abre? no
+    celular?), execucao da sessao, carga/RIR e horario -- com a decisao
+    sugerida no topo pra o treinador agir em poucos minutos. So leitura;
+    regras e thresholds vivem em coach_analytics.py."""
+
+    template_name = 'public_workouts/coach_analytics.html'
+
+    def get_context_data(self, **kwargs):
+        from .coach_analytics import DEFAULT_WINDOW_DAYS, build_coach_analytics
+
+        context = super().get_context_data(**kwargs)
+        try:
+            window_days = int(self.request.GET.get('periodo', DEFAULT_WINDOW_DAYS))
+        except ValueError:
+            window_days = DEFAULT_WINDOW_DAYS
+        context['analytics'] = build_coach_analytics(window_days=window_days)
+        context['hero'] = build_page_hero(
+            eyebrow='Curva · analytics',
+            title='Como os alunos estão treinando',
+            copy='Comece pelas decisões: cada bloco diz quem precisa de quê. Os números abaixo explicam o porquê.',
             heading_level='h1',
         )
         context['staff_username'] = self.request.session.get(SESSION_KEY, '')
@@ -409,6 +457,6 @@ class CoachStudentDetailView(CurvaStaffLoginRequiredMixin, View):
 
 
 __all__ = [
-    'CoachStudentDetailView', 'CoachStudentRosterView', 'CurvaStaffLoginView', 'CurvaStaffLogoutView',
+    'CoachAnalyticsView', 'CoachStudentDetailView', 'CoachStudentRosterView', 'CurvaStaffLoginView', 'CurvaStaffLogoutView',
     'PublicWorkoutActivationQueueView',
 ]

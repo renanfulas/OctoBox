@@ -37,6 +37,8 @@ import os
 
 import requests
 
+from shared_support.anthropic_headers import anthropic_workspace_headers
+
 logger = logging.getLogger(__name__)
 
 _ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages'
@@ -89,6 +91,7 @@ def generate_weekly_review_text(review: dict) -> str | None:
                 'x-api-key': api_key,
                 'anthropic-version': _ANTHROPIC_API_VERSION,
                 'Content-Type': 'application/json',
+                **anthropic_workspace_headers(),
             },
             json={
                 'model': _ANTHROPIC_MODEL,

@@ -313,7 +313,8 @@ operacionais sensíveis nesta árvore.
      octobox-payment-notifications.timer octobox-signal-mesh-retries.timer \
      octobox-public-workout-metrics.timer octobox-public-workout-notices.timer \
      octobox-public-workout-operations.timer octobox-public-workout-outbox.timer \
-     octobox-backup.timer octobox-wod-cleanup.timer octobox-runtime-check.timer
+     octobox-backup.timer octobox-wod-cleanup.timer octobox-runtime-check.timer \
+     octobox-curva-owner-report.timer
    systemctl list-timers --all
    ```
 

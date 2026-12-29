@@ -44,7 +44,6 @@ import logging
 import hashlib
 
 from django.contrib.auth.hashers import check_password
-from django.conf import settings
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -53,7 +52,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.generic import TemplateView, View
 
-from public_workouts import account_email_lookup, billing, email_lookup
+from public_workouts import account_email_lookup, email_lookup
 from public_workouts.billing import get_or_create_subscription
 from public_workouts.acquisition import (
     attach_acquisition_cookie,
@@ -74,7 +73,6 @@ from public_workouts.capacity import get_tier_capacity
 from public_workouts.journey import get_customer_journey
 from public_workouts.models import (
     PublicWorkoutAccount,
-    PublicWorkoutCheckoutLead,
     PublicWorkoutGuaranteeModel,
     PublicWorkoutFunnelEvent,
     PublicWorkoutNutritionProfile,
@@ -101,6 +99,7 @@ from public_workouts.services import (
     save_training_profile,
 )
 
+from public_workouts import christmas_gift
 from public_workouts.stripe_checkout import (
     PublicWorkoutCheckoutSessionError,
     PublicWorkoutStripeNotConfiguredError,
@@ -115,6 +114,8 @@ from shared_support.security import _consume_rate_limit, _get_client_ip
 logger = logging.getLogger(__name__)
 
 from .oauth_providers import GoogleOAuthProvider, OAuthProviderError
+from .public_workout_checkout_return import PublicWorkoutCheckoutReturnView  # noqa: F401 (reexport)
+from .public_workout_gift_views import gift_landing_context, is_christmas_gift_student
 from .public_workout_login import (
     PublicWorkoutLoginCodeAttemptsExceeded,
     PublicWorkoutLoginRateLimitExceeded,
@@ -232,6 +233,7 @@ class PublicWorkoutLandingView(TemplateView):
             context['invite_token'] = str(uuid.UUID(self.request.GET.get('invite') or ''))
         except ValueError:
             context['invite_token'] = ''
+        context.update(gift_landing_context(self.request))
         return context
 
     def get(self, request, *args, **kwargs):
@@ -703,6 +705,7 @@ class PublicWorkoutColdSignupView(View):
             return JsonResponse({'error': 'aceite_contrato_obrigatorio'}, status=400)
 
         acquisition_session = get_acquisition_session(request)
+        gift_code = christmas_gift.normalize_code(request.POST.get('gift_code'))
         # Contas com pagamento confirmado continuam pelo login. Contas antigas
         # que ficaram pendentes podem retomar o checkout sem ganhar sessão.
         account = next(iter(account_email_lookup.public_workout_accounts_for_email(email)), None)
@@ -787,9 +790,12 @@ class PublicWorkoutColdSignupView(View):
                     success_url=f'{return_url}?session_id={{CHECKOUT_SESSION_ID}}',
                     cancel_url=f"{request.build_absolute_uri(reverse('public-workout-landing'))}#curva-precos",
                     acquisition_session_id=(acquisition_session.pk if acquisition_session else None),
+                    gift_code=gift_code,
                 )
             except PublicWorkoutStripeNotConfiguredError as exc:
                 return JsonResponse({'error': 'stripe_nao_configurado', 'detail': str(exc)}, status=503)
+            except christmas_gift.ChristmasGiftUnavailable:
+                return JsonResponse({'error': 'presente_indisponivel'}, status=409)
             return JsonResponse({'checkout_url': checkout_url})
         marketing_consent = request.POST.get('marketing_consent') == '1'
         lead, _ = email_lookup.get_or_create_checkout_lead(
@@ -837,7 +843,11 @@ class PublicWorkoutColdSignupView(View):
                 lead=lead,
                 success_url=f'{return_url}?session_id={{CHECKOUT_SESSION_ID}}',
                 cancel_url=f"{request.build_absolute_uri(reverse('public-workout-landing'))}#curva-precos",
+                gift_code=gift_code,
             )
+        except christmas_gift.ChristmasGiftUnavailable:
+            record_funnel_event('checkout_failed', acquisition_session=acquisition_session, tier=tier)
+            return JsonResponse({'error': 'presente_indisponivel'}, status=409)
         except PublicWorkoutStripeNotConfiguredError as exc:
             record_funnel_event('checkout_failed', acquisition_session=acquisition_session, tier=tier)
             return JsonResponse({'error': 'stripe_nao_configurado', 'detail': str(exc)}, status=503)
@@ -851,53 +861,6 @@ class PublicWorkoutColdSignupView(View):
         response = JsonResponse({'checkout_url': checkout_url})
         attach_acquisition_cookie(response, acquisition_session)
         return response
-
-
-class PublicWorkoutCheckoutReturnView(View):
-    """Verify Stripe's return server-side before creating/logging in a student."""
-
-    def get(self, request, *args, **kwargs):
-        session_id = (request.GET.get('session_id') or '').strip()
-        secret_key = (getattr(settings, 'STRIPE_SECRET_KEY', '') or '').strip()
-        if not session_id or not secret_key:
-            return redirect(f"{reverse('public-workout-landing')}#curva-precos")
-        import stripe
-        stripe.api_key = secret_key
-        try:
-            session = stripe.checkout.Session.retrieve(session_id)
-        except Exception:
-            logger.exception('curva_checkout_return_session_retrieve_failed')
-            return redirect(f"{reverse('public-workout-landing')}#curva-precos")
-        metadata = session.get('metadata', {}) or {}
-        if (metadata.get('product') != 'coaching' or session.get('status') != 'complete'
-                or session.get('payment_status') != 'paid'):
-            return redirect(f"{reverse('public-workout-landing')}#curva-precos")
-        lead_id = metadata.get('public_workout_checkout_lead_id')
-        if lead_id:
-            lead = PublicWorkoutCheckoutLead.objects.filter(
-                pk=lead_id, stripe_checkout_session_id=session_id,
-                tier=metadata.get('tier'),
-            ).first()
-            if lead is None:
-                return redirect(f"{reverse('public-workout-landing')}#curva-precos")
-            subscription = billing.provision_paid_checkout_lead(
-                lead.pk, customer_id=session.get('customer') or '',
-                stripe_subscription_id=session.get('subscription') or '',
-            )
-            account = subscription.account
-        else:
-            local_id = metadata.get('public_workout_subscription_id')
-            subscription = PublicWorkoutSubscription.objects.filter(pk=local_id).first()
-            if subscription is None:
-                return redirect(f"{reverse('public-workout-landing')}#curva-precos")
-            account = subscription.account
-        # Checkout proves payment, but the address typed into checkout is not
-        # proof of mailbox ownership. Require the normal email magic link
-        # before issuing an authenticated session.
-        account_id = get_public_workout_account_id_from_request(request)
-        if account_id == account.pk:
-            return redirect(f"{reverse('public-workout-account')}?checkout=retorno")
-        return redirect(f"{reverse('public-workout-login')}?checkout=retorno")
 
 
 class PublicWorkoutCustomCheckoutView(View):
@@ -1114,6 +1077,8 @@ class PublicWorkoutAccountView(View):
             'checkout_canceled': checkout_canceled,
             'intake_saved': request.GET.get('anamnese') == 'salva',
             'refund': refund,
+            'christmas_gift_active': christmas_gift.popup_open() and is_christmas_gift_student(account.pk),
+            'gift_scope': account.pk,
             'refund_requested': request.GET.get('garantia') == 'solicitada',
         })
 

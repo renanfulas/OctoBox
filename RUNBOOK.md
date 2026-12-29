@@ -17,6 +17,11 @@ O projeto está configurado com GitHub Actions (`security-scanners.yml`) que rod
 - **Pip-Audit**: Verifica se as bibliotecas no `requirements.txt` possuem falhas conhecidas (CVEs).
 - **Safety**: Check complementar de segurança de dependências.
 
+### 3. Acesso do servidor ao GitHub (repositório privado)
+O usuário `octobox` lê o código e os arquivos Git LFS pela chave `/srv/octobox/.ssh/id_ed25519`,
+cadastrada no GitHub como *deploy key* somente leitura. Em servidor novo, crie a chave e cadastre-a
+antes do primeiro bootstrap, usando `OCTOBOX_REPO=git@github.com:renanfulas/OctoBox.git`.
+
 ---
 
 ## 🚀 Performance e Escala
@@ -37,18 +42,23 @@ O projeto está configurado com GitHub Actions (`security-scanners.yml`) que rod
 
 ## 💾 Backups e Recuperação (Incident Response)
 
-### 1. Snapshot Manual
-Para criar um snapshot de segurança antes de grandes mudanças:
-```bash
-python manage.py create_snapshot --label="pre-migration-001"
-```
+Produção roda em PostgreSQL na VPS. Os comandos antigos `create_snapshot` e
+`restore_snapshot` **não fazem backup nem restauram nada** (o primeiro não existe e
+o segundo está desativado). Use:
 
-### 2. Restore de Emergência (Walkthrough)
-1. Use o comando de restore com validação de Schema:
-   ```bash
-   python manage.py restore_snapshot path/to/backup.zip
-   ```
-2. Se houver erro de "Schema Drift", você precisará rodar `migrate` após o restore ou usar `--force` se tiver certeza da integridade.
+| Preciso de | Onde |
+|---|---|
+| Ver se o backup está em dia, forçar um agora | [backup.md](docs/rollout/hostgator/backup.md) |
+| Restaurar o banco inteiro (sempre em banco novo) | [restore.md](docs/rollout/hostgator/restore.md) |
+| Restaurar um box só | [restore-and-rollback-drill.md](docs/rollout/restore-and-rollback-drill.md#parte-c-drill-de-restore-por-tenant) |
+| Recuperar o `octobox.env` (segredos) | [backup-env-secrets.md](docs/rollout/hostgator/backup-env-secrets.md) |
+
+Antes de uma mudança grande, na VPS:
+
+```bash
+sudo systemctl start octobox-backup.service
+journalctl -u octobox-backup.service -n 20 --no-pager
+```
 
 ---
 *Gerado via Autopilot - OctoBox Fortress (Fase Final)*

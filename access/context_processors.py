@@ -221,7 +221,10 @@ def _build_navigation(role_slug, current_view_name):
         ROLE_MANAGER: [
             {'nav_key': 'whatsapp', 'label': 'WhatsApp', 'href': reverse('whatsapp-workspace'), 'icon': 'WA'},
         ],
-        ROLE_COACH: [],
+        # O coach monta a semana; o quadro de aprovacoes e do Owner e do Manager.
+        ROLE_COACH: [
+            {'nav_key': 'wod', 'label': 'WOD', 'href': reverse('workout-smart-paste'), 'icon': 'WO'},
+        ],
         ROLE_RECEPTION: [],
     }
 

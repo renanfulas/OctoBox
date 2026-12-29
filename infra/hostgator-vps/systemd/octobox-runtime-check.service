@@ -1,5 +1,6 @@
 [Unit]
 Description=OctoBOX runtime health, disk and backup freshness check
+OnFailure=octobox-alert@%n.service
 After=network-online.target octobox-gunicorn.service nginx.service
 Wants=network-online.target
 

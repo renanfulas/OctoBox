@@ -35,6 +35,7 @@ import uuid
 from django.conf import settings
 from django.db import transaction
 
+from . import christmas_gift
 from .models import PublicWorkoutTier
 
 # Entrega 5 (Escala, tier plumbing, D.3): um Price ID Stripe por tier — nunca
@@ -66,31 +67,32 @@ def _resolve_price_id(tier: str) -> str:
     return price_id
 
 
-def get_completed_lead_checkout(*, lead):
-    """Return a completed Checkout Session before a repeated signup can mutate its lead."""
-    if not lead.stripe_checkout_session_id:
-        return None
+# 'no_payment_required' e' o checkout de total R$ 0 (cupom de 100%).
+SETTLED_PAYMENT_STATUSES = ('paid', 'no_payment_required')
+
+
+def as_dict(value):
+    """stripe>=15: a resposta da API nao e' mais dict (sem .get). Converta na borda."""
     import stripe
 
-    secret_key = (getattr(settings, 'STRIPE_SECRET_KEY', '') or '').strip()
-    if not secret_key:
-        raise PublicWorkoutStripeNotConfiguredError('STRIPE_SECRET_KEY nao definida.')
-    stripe.api_key = secret_key
-    try:
-        session = stripe.checkout.Session.retrieve(lead.stripe_checkout_session_id)
-    except Exception as exc:
-        if getattr(exc, 'code', '') == 'resource_missing':
-            return None
-        raise PublicWorkoutCheckoutSessionError('Nao foi possivel verificar o checkout anterior.') from exc
-    if session.status != 'complete':
-        return None
-    if session.payment_status != 'paid':
-        raise PublicWorkoutCheckoutSessionError('O pagamento anterior ainda esta sendo processado.')
-    return session
+    if isinstance(value, stripe.StripeObject):
+        return value.to_dict()
+    return value or {}
+
+
+def _gift_promotion_id(gift_code: str, *, tier: str, email: str) -> str:
+    """'' sem presente. Levanta quando o link prometeu um mes gratis que nao
+    pode ser aplicado: nunca cobrar o valor cheio em silencio."""
+    if not gift_code or tier != PublicWorkoutTier.ESSENCIAL:
+        return ''
+    promotion_id = christmas_gift.find_promotion_code_id(gift_code, email=email)
+    if not promotion_id:
+        raise christmas_gift.ChristmasGiftUnavailable('presente usado, vencido ou do proprio aluno')
+    return promotion_id
 
 
 def start_subscription_checkout(
-    *, subscription, success_url: str, cancel_url: str, acquisition_session_id=None
+    *, subscription, success_url: str, cancel_url: str, acquisition_session_id=None, gift_code: str = ''
 ) -> str:
     """Cria stripe.checkout.Session(mode='subscription') pra assinatura do corredor.
 
@@ -123,13 +125,20 @@ def start_subscription_checkout(
         'acquisition_session_id': str(acquisition_session_id or ''),
     }
 
+    promotion_id = _gift_promotion_id(gift_code, tier=subscription.tier, email=account.email)
+    if promotion_id:
+        metadata['gift_code'] = gift_code
+        discount_kwargs = {'discounts': [{'promotion_code': promotion_id}]}
+    else:
+        # Mostra no Stripe Checkout o campo para inserir os códigos Curva.
+        # A elegibilidade do desconto deve ser limitada no próprio Stripe.
+        discount_kwargs = {'allow_promotion_codes': True}
+
     session = stripe.checkout.Session.create(
         mode='subscription',
         payment_method_types=['card'],
         line_items=[{'price': price_id, 'quantity': 1}],
-        # Mostra no Stripe Checkout o campo para inserir os códigos Curva.
-        # A elegibilidade do desconto deve ser limitada no próprio Stripe.
-        allow_promotion_codes=True,
+        **discount_kwargs,
         customer_email=account.email,
         client_reference_id=str(subscription.pk),
         success_url=success_url,
@@ -145,6 +154,7 @@ def start_subscription_checkout(
         idempotency_key=(
             f'public-workout-subscription-{subscription.pk}-{price_id[-8:]}-'
             f'{(subscription.offer_version or "legacy")[-12:]}'
+            f'{"-" + gift_code if promotion_id else ""}'
         ),
     )
     if subscription.contracted_price_id != price_id:
@@ -171,13 +181,13 @@ def get_completed_lead_checkout(*, lead):
         raise PublicWorkoutCheckoutSessionError('Nao foi possivel verificar o checkout anterior.') from exc
     if session.status != 'complete':
         return None
-    if session.payment_status != 'paid':
+    if session.payment_status not in SETTLED_PAYMENT_STATUSES:
         raise PublicWorkoutCheckoutSessionError('O pagamento anterior ainda esta sendo processado.')
     return session
 
 
 @transaction.atomic
-def start_checkout_lead_session(*, lead, success_url: str, cancel_url: str) -> str:
+def start_checkout_lead_session(*, lead, success_url: str, cancel_url: str, gift_code: str = '') -> str:
     """Start or resume checkout without creating a student account."""
     import stripe
 
@@ -196,11 +206,11 @@ def start_checkout_lead_session(*, lead, success_url: str, cancel_url: str) -> s
             else:
                 raise PublicWorkoutCheckoutSessionError('Nao foi possivel verificar o checkout anterior.') from exc
         if existing is not None and existing.status == 'complete':
-            if existing.payment_status == 'paid':
+            if existing.payment_status in SETTLED_PAYMENT_STATUSES:
                 return success_url.replace('{CHECKOUT_SESSION_ID}', existing.id)
             raise PublicWorkoutCheckoutSessionError('O pagamento anterior ainda esta sendo processado.')
         if existing is not None and existing.status == 'open':
-            existing_metadata = existing.get('metadata', {}) or {}
+            existing_metadata = as_dict(getattr(existing, 'metadata', None))
             metadata_matches = all(
                 existing_metadata.get(key, '') == value
                 for key, value in {
@@ -210,6 +220,7 @@ def start_checkout_lead_session(*, lead, success_url: str, cancel_url: str) -> s
                     'terms_version': lead.terms_version,
                     'privacy_version': lead.privacy_version,
                     'guarantee_model': lead.guarantee_model,
+                    'gift_code': gift_code if lead.tier == PublicWorkoutTier.ESSENCIAL else '',
                 }.items()
             )
             if metadata_matches and existing.url:
@@ -231,10 +242,18 @@ def start_checkout_lead_session(*, lead, success_url: str, cancel_url: str) -> s
         'guarantee_model': lead.guarantee_model,
         'acquisition_session_id': str(lead.acquisition_session_id or ''),
     }
+    promotion_id = _gift_promotion_id(gift_code, tier=lead.tier, email=lead.email)
+    if promotion_id:
+        metadata['gift_code'] = gift_code
+        discount_kwargs = {'discounts': [{'promotion_code': promotion_id}]}
+    else:
+        discount_kwargs = {
+            'allow_promotion_codes': lead.tier in (PublicWorkoutTier.ESSENCIAL, PublicWorkoutTier.COMPLETO),
+        }
     session = stripe.checkout.Session.create(
         mode='subscription', payment_method_types=['card'],
         line_items=[{'price': price_id, 'quantity': 1}],
-        allow_promotion_codes=(lead.tier == PublicWorkoutTier.COMPLETO),
+        **discount_kwargs,
         customer_email=lead.email, client_reference_id=f'lead-{lead.pk}',
         success_url=success_url, cancel_url=cancel_url,
         metadata=metadata, subscription_data={'metadata': metadata},
@@ -345,6 +364,8 @@ def start_customer_portal_session(*, customer_id: str, return_url: str) -> str:
 
 
 __all__ = [
+    'SETTLED_PAYMENT_STATUSES',
+    'as_dict',
     'PublicWorkoutCheckoutSessionError',
     'PublicWorkoutStripeNotConfiguredError',
     'get_completed_lead_checkout',

@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 
 from django.conf import settings
+from django.db import IntegrityError
 from django.http import Http404, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import redirect
@@ -38,13 +39,14 @@ from public_workouts.catalog import (
 )
 from .public_workout_pwa import (
     PUBLIC_WORKOUT_SCOPE, PUBLIC_WORKOUT_OFFLINE_URL, PUBLIC_WORKOUT_CACHE_EPOCH,
-    PUBLIC_WORKOUT_ICON_192, PUBLIC_WORKOUT_ICON_512,
+    PUBLIC_WORKOUT_OFFLINE_SCOPE_HEADER, PUBLIC_WORKOUT_ICON_192, PUBLIC_WORKOUT_ICON_512,
     PUBLIC_WORKOUT_ICON_MASKABLE_512, PUBLIC_WORKOUT_APPLE_TOUCH_ICON,
     PUBLIC_WORKOUT_STATIC_ASSETS, PUBLIC_WORKOUT_STYLESHEETS, PUBLIC_WORKOUT_SCRIPTS,
     PUBLIC_WORKOUT_UNIFIED_TEMPLATE_STYLESHEETS, PUBLIC_WORKOUT_UNIFIED_TEMPLATE_SCRIPTS,
     public_workout_asset_version, PublicWorkoutManifestView,
     PublicWorkoutServiceWorkerView, PublicWorkoutOfflineView,
 )
+from .public_workout_offline_telemetry import log_offline_sync_lag
 from .public_workout_access import (
     PUBLIC_WORKOUT_OWNER_COOKIE, PUBLIC_WORKOUT_OWNER_COOKIE_SALT,
     PUBLIC_WORKOUT_OWNER_COOKIE_MAX_AGE, _synthesize_public_workout_plan,
@@ -56,6 +58,7 @@ from .public_workout_access import (
 
 def _render_public_workout_html(
     plan_slug: str, *, account_id: int | None = None,
+    preview_program: dict | None = None, preview_back_url: str = '',
 ) -> str:
     """Renderiza `/renan/<slug>` pelo template unico (`public_workouts/workout.html`).
     Os arquivos HTML por aluno foram removidos: sem `PublicWorkoutProgram`
@@ -69,9 +72,14 @@ def _render_public_workout_html(
     `account_id=None` (visitante sem sessao B1 resolvida ainda) degrada
     para `trends_by_movement`/`one_rep_max_by_movement`/`load_history`
     vazios — nunca quebra a pagina, so mostra a aba Cargas sem historico.
+
+    `preview_program` e a previa do app do treinador ("Ver como aluno"): usa
+    este payload no lugar do publicado e carrega so os scripts de navegacao,
+    nada que grave ou registre service worker.
     """
     plan = _get_public_workout_entry(plan_slug)
 
+    from public_workouts import christmas_gift
     from public_workouts.models import PublicWorkoutAccount, PublicWorkoutSubscription
     from public_workouts.push import configured as curva_push_configured
     from public_workouts.progress_snapshot import build_progress_snapshots
@@ -85,12 +93,13 @@ def _render_public_workout_html(
         require_nutrition_tier,
     )
 
-    program = get_active_program(slug=plan.slug)
+    preview_mode = preview_program is not None
+    program = preview_program if preview_mode else get_active_program(slug=plan.slug)
     if program is None:
         raise Http404('Treino publico nao encontrado.')
 
     guided_session = None
-    if account_id is not None:
+    if account_id is not None and not preview_mode:
         from public_workouts.training_sessions import active_session
 
         guided_session = active_session(account_id=account_id, plan_slug=plan.slug)
@@ -183,11 +192,20 @@ def _render_public_workout_html(
         'custom_checkout_available': custom_checkout_available,
         'payment_setup_pending': payment_setup_pending,
         'account_email': account_email,
-        'guided_account_scope': account_id or '',
+        'guided_account_scope': '' if preview_mode else account_id or '',
         'nutrition_unlocked': nutrition_unlocked,
-        'show_onboarding_wizard': show_onboarding_wizard,
+        'show_onboarding_wizard': show_onboarding_wizard and not preview_mode,
+        'preview_mode': preview_mode,
+        'preview_back_url': preview_back_url,
         'push_public_key': getattr(settings, 'STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY', '').strip(),
         'push_configured': curva_push_configured(),
+        'coach_voice_enabled': coach_voice_enabled_for(plan.slug),
+        # Fora do onboarding e do treino em andamento: o presente nao interrompe.
+        'christmas_gift_active': (
+            account_id is not None and not preview_mode and guided_session is None
+            and not show_onboarding_wizard and christmas_gift.popup_open()
+        ),
+        'gift_scope': account_id or '',
     })
 
 
@@ -209,6 +227,13 @@ def _public_workout_login_redirect(plan_slug: str):
     response = redirect(f'/treinos/login?next=/renan/{plan_slug}')
     response['X-Robots-Tag'] = 'noindex, nofollow'
     return response
+
+
+def coach_voice_enabled_for(plan_slug: str) -> bool:
+    """Coach de voz: ligado para todos pela flag geral, ou só para os planos do beta."""
+    if getattr(settings, 'CURVA_COACH_VOICE_ENABLED', False):
+        return True
+    return plan_slug in getattr(settings, 'CURVA_COACH_VOICE_PLANS', ())
 
 
 def _private_public_workout_response(html: str) -> HttpResponse:
@@ -286,10 +311,22 @@ class PublicWorkoutDetailView(View):
         response = _private_public_workout_response(_render_public_workout_html(
             plan_slug, account_id=account_id,
         ))
+        # F1 offline-first: único ponto que autoriza o service worker a guardar
+        # esta página no IndexedDB do aparelho (nunca no Cache Storage, A4).
+        # Só a página real do dono logado leva a marca; qualquer outra resposta
+        # deste caminho (login, 404, pagamento bloqueado) faz o SW apagar a cópia.
+        if account_id is not None:
+            response[PUBLIC_WORKOUT_OFFLINE_SCOPE_HEADER] = str(account_id)
         opened_subscription = PublicWorkoutSubscription.objects.select_related('account').filter(
             plan_slug=plan.slug, account_id=account_id,
         ).first()
         if opened_subscription is not None:
+            from public_workouts.coach_analytics import record_program_open
+
+            record_program_open(
+                account=opened_subscription.account, plan_slug=plan.slug,
+                user_agent=request.META.get('HTTP_USER_AGENT', ''),
+            )
             active_program = PublicWorkoutProgram.objects.filter(
                 slug=plan.slug, is_active=True,
             ).first()
@@ -426,6 +463,7 @@ class PublicWorkoutPreviewView(View):
             'account_email': account_email,
             'push_public_key': getattr(settings, 'STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY', '').strip(),
             'push_configured': curva_push_configured(),
+            'coach_voice_enabled': coach_voice_enabled_for(plan_slug),
         })
         response = _private_public_workout_response(html)
         response.set_signed_cookie(
@@ -560,6 +598,7 @@ class PublicWorkoutOnboardingCompleteView(View):
             return JsonResponse({'error': 'login necessario'}, status=401)
 
         _confirm_login_session_owns_slug_or_404(request, plan.slug)
+        log_offline_sync_lag(request, 'onboarding')
 
         PublicWorkoutAccount.objects.filter(
             pk=account_id, onboarding_completed_at__isnull=True,
@@ -817,6 +856,7 @@ class PublicWorkoutRecordLoadView(View):
             return JsonResponse({'error': 'login necessario'}, status=401)
 
         _confirm_login_session_owns_slug_or_404(request, plan.slug)
+        log_offline_sync_lag(request, 'load')
 
         try:
             payload = json.loads(request.body.decode('utf-8') or '{}')
@@ -940,6 +980,7 @@ class PublicWorkoutRecordAssessmentView(View):
             return JsonResponse({'error': 'login necessario'}, status=401)
 
         _confirm_login_session_owns_slug_or_404(request, plan.slug)
+        log_offline_sync_lag(request, 'assessment')
 
         try:
             payload = json.loads(request.body.decode('utf-8') or '{}')
@@ -958,6 +999,11 @@ class PublicWorkoutRecordAssessmentView(View):
         weight_kg = payload.get('weight_kg')
         measurements = payload.get('measurements')
         skinfolds = payload.get('skinfolds')
+        # F2 offline-first: chave da fila offline (offline-data.js); opcional
+        # para quem posta online sem ela.
+        idempotency_key = payload.get('idempotency_key') or None
+        if idempotency_key is not None and (not isinstance(idempotency_key, str) or len(idempotency_key) > 64):
+            return JsonResponse({'error': 'idempotency_key invalida'}, status=400)
         if not measured_at:
             return JsonResponse({'error': 'measured_at e obrigatorio'}, status=400)
         if measurements is not None and not isinstance(measurements, dict):
@@ -1049,10 +1095,14 @@ class PublicWorkoutRecordAssessmentView(View):
                 notes=notes,
                 sex=profile['sex'] or '',
                 height_cm=profile['height_cm'],
+                idempotency_key=idempotency_key,
                 **body_fat_kwargs,
             )
         except (AssessmentValueError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
+        except IntegrityError:
+            # Chave já usada por OUTRO aluno: nunca devolve a avaliação dele.
+            return JsonResponse({'error': 'idempotency_key ja usada'}, status=409)
 
         return JsonResponse(result, status=200)
 

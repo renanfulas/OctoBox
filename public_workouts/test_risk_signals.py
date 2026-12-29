@@ -106,3 +106,42 @@ class ComputeStudentRiskTests(SimpleTestCase):
         signal = _risk(declining_movements=[], plateaued_movements=[], tracked_movement_count=0)
 
         self.assertEqual(signal.level, 'healthy')
+
+
+class BlockEndRiskTests(SimpleTestCase):
+    """Fim de BLOCO (programa cicla, nunca expira) != renovacao de assinatura."""
+
+    def test_block_far_from_end_is_silent(self):
+        signal = _risk(days_until_block_end=20)
+
+        self.assertEqual(signal.level, 'healthy')
+        self.assertEqual(signal.reasons, [])
+
+    def test_last_week_of_block_is_medium(self):
+        signal = _risk(days_until_block_end=3)
+
+        self.assertEqual(signal.level, 'medium')
+        self.assertIn('bloco acaba em 3 dia(s)', signal.reasons)
+
+    def test_block_restarting_today_is_medium(self):
+        signal = _risk(days_until_block_end=0)
+
+        self.assertEqual(signal.level, 'medium')
+        self.assertIn('bloco recomeçou hoje sem versão nova', signal.reasons)
+
+    def test_short_repetition_is_medium(self):
+        signal = _risk(days_until_block_end=-14)
+
+        self.assertEqual(signal.level, 'medium')
+        self.assertIn('repetindo o bloco há 14 dia(s) sem versão nova', signal.reasons)
+
+    def test_long_repetition_is_high(self):
+        signal = _risk(days_until_block_end=-15)
+
+        self.assertEqual(signal.level, 'high')
+
+    def test_block_signal_is_independent_of_subscription_renewal(self):
+        signal = _risk(days_until_renewal=2, days_until_block_end=-3)
+
+        self.assertIn('renovação em 2 dia(s)', signal.reasons)
+        self.assertIn('repetindo o bloco há 3 dia(s) sem versão nova', signal.reasons)

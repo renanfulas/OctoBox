@@ -1,5 +1,6 @@
 [Unit]
 Description=OctoBOX env secrets encrypted backup and remote sync
+OnFailure=octobox-alert@%n.service
 After=network-online.target
 Wants=network-online.target
 

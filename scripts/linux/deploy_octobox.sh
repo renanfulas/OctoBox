@@ -13,6 +13,10 @@ fi
 : "${OCTOBOX_APP_GROUP:=octobox}"
 : "${OCTOBOX_APP_HOME:=/srv/octobox}"
 : "${OCTOBOX_DOMAIN:=app.octoboxfit.com.br}"
+# Repositório privado: o usuário da aplicação lê o GitHub por uma deploy key (SSH).
+: "${OCTOBOX_REPO_URL:=git@github.com:renanfulas/OctoBox.git}"
+: "${OCTOBOX_LFS_URL:=ssh://git@github.com/renanfulas/OctoBox.git}"
+LFS_POINTER='^version https://git-lfs.github.com/spec/v1'
 
 TARGET_SHA=""
 DEPLOY_RUN_ID="manual"
@@ -59,7 +63,9 @@ install -d -m 0755 -o "${OCTOBOX_APP_USER}" -g "${OCTOBOX_APP_GROUP}" \
 exec 9>"${LOCK_FILE}"
 flock -n 9 || { echo "Outro deploy/rollback já está em andamento." >&2; exit 1; }
 
-git_as_app() { sudo -u "${OCTOBOX_APP_USER}" git -C "${APP_DIR}" "$@"; }
+# GIT_LFS_SKIP_SMUDGE: nenhum checkout vai à rede sozinho; o LFS é baixado abaixo.
+git_as_app() { sudo -u "${OCTOBOX_APP_USER}" env GIT_LFS_SKIP_SMUDGE=1 git -C "${APP_DIR}" "$@"; }
+git_in_release() { sudo -u "${OCTOBOX_APP_USER}" env GIT_LFS_SKIP_SMUDGE=1 git -C "${RELEASE_DIR}" "$@"; }
 run_as_app() { sudo -u "${OCTOBOX_APP_USER}" "$@"; }
 run_django() {
   local release="$1"; shift
@@ -130,6 +136,40 @@ guard_existing_release() {
   exit 0
 }
 
+# Arquivos em Git LFS (áudio do coach). Os objetos são baixados ANTES de criar
+# a release: se faltar o git-lfs ou a rede falhar, nada é criado e o mesmo SHA
+# pode ser repetido.
+lfs_fetch_release() {
+  local rc=0
+  git_as_app grep -q -e "${LFS_POINTER}" "${TARGET_SHA}" -- static || rc=$?
+  if [[ "$rc" == 1 ]]; then return 0; fi
+  [[ "$rc" == 0 ]] || { echo "Não foi possível procurar arquivos Git LFS em ${TARGET_SHA}." >&2; exit 1; }
+  if ! git_as_app lfs version >/dev/null 2>&1; then
+    echo "Esta release tem arquivos em Git LFS e o git-lfs não está instalado (apt-get install -y git-lfs)." >&2
+    exit 1
+  fi
+  git_as_app -c "lfs.url=${OCTOBOX_LFS_URL}" lfs fetch origin "${TARGET_SHA}"
+}
+release_has_lfs_pointers() {
+  local rc=0
+  grep -rIq -e "${LFS_POINTER}" "${RELEASE_DIR}/static" || rc=$?
+  [[ "$rc" -le 1 ]] || { echo "Não foi possível conferir os arquivos estáticos da release." >&2; exit 1; }
+  [[ "$rc" == 0 ]]
+}
+lfs_checkout_release() {
+  release_has_lfs_pointers || return 0
+  # Os filtros vão por -c: o servidor não precisa de `git lfs install`.
+  git_in_release \
+    -c filter.lfs.smudge='git-lfs smudge -- %f' \
+    -c filter.lfs.process='git-lfs filter-process' \
+    -c filter.lfs.clean='git-lfs clean -- %f' \
+    lfs checkout
+  if release_has_lfs_pointers; then
+    echo "Ainda há ponteiros Git LFS em ${RELEASE_DIR}/static; release não ativada." >&2
+    exit 1
+  fi
+}
+
 restore_previous_release() {
   # Activation overwrote previous_commit with the release being replaced.
   # A failed activation must restore the original rollback chain as well.
@@ -179,13 +219,14 @@ echo "== OctoBOX Release Deploy =="
 echo "Target SHA: ${TARGET_SHA}"
 echo "Current SHA: ${current_sha:-none}"
 
-git_as_app fetch --no-tags origin "${TARGET_SHA}"
+git_as_app fetch --no-tags "${OCTOBOX_REPO_URL}" "${TARGET_SHA}"
 resolved_sha="$(git_as_app rev-parse "${TARGET_SHA}^{commit}")"
 [[ "${resolved_sha}" == "${TARGET_SHA}" ]] || { echo "SHA resolvido não corresponde ao alvo." >&2; exit 1; }
-main_sha="$(git_as_app ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
+main_sha="$(git_as_app ls-remote "${OCTOBOX_REPO_URL}" refs/heads/main | awk 'NR == 1 {print $1}')"
 [[ "${main_sha}" == "${TARGET_SHA}" ]] || { echo "Release obsoleta: origin/main=${main_sha}, alvo=${TARGET_SHA}." >&2; exit 1; }
 
 guard_existing_release
+lfs_fetch_release
 
 if [[ ! -e "${RELEASE_DIR}/.git" ]]; then
   [[ ! -e "${RELEASE_DIR}" ]] || { echo "Destino de release existe sem metadados Git: ${RELEASE_DIR}." >&2; exit 1; }
@@ -193,6 +234,7 @@ if [[ ! -e "${RELEASE_DIR}/.git" ]]; then
 fi
 [[ -e "${RELEASE_DIR}/.git" ]] || { echo "Metadados da release ausentes." >&2; exit 1; }
 [[ "$(sudo -u "${OCTOBOX_APP_USER}" git -C "${RELEASE_DIR}" rev-parse HEAD)" == "${TARGET_SHA}" ]] || { echo "Worktree imutável da release não confere." >&2; exit 1; }
+lfs_checkout_release
 
 # Per-release Python environment; a failed dependency install cannot alter the live one.
 if [[ ! -x "${RELEASE_DIR}/venv/bin/python" ]]; then

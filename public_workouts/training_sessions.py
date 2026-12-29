@@ -7,6 +7,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from .guided_workout import build_guided_series
+from .periodization import current_phase_profile
 from .models import (
     PublicWorkoutAccount, PublicWorkoutLoadLog, PublicWorkoutProgram, PublicWorkoutPushSubscription,
     PublicWorkoutTrainingSession, PublicWorkoutTrainingSet,
@@ -21,15 +22,20 @@ class TrainingSessionConflict(Exception):
     """A sessão mudou de estado ou a série já foi registrada diferente."""
 
 
-def day_plan(program: PublicWorkoutProgram, day_id: str) -> list[dict]:
+def day_plan(program: PublicWorkoutProgram, day_id: str, *, on=None) -> list[dict]:
     """Índices coincidem com a lista de movimentos guiáveis renderizada."""
     day = next((item for item in program.payload.get('days', ()) if item.get('day_id') == day_id), None)
     if day is None:
         raise TrainingSessionInvalid('dia não pertence ao programa publicado')
     movements = []
+    # Mesma fase que a ficha renderiza: o número de séries do servidor precisa
+    # bater com o que o aluno vê nesta semana.
+    # `on` = dia em que a sessão começou: uma sessão que atravessa a virada da
+    # semana continua com as séries da semana em que foi aberta.
+    phase = current_phase_profile(program.payload, today=on)
     for block in day.get('blocks', ()):
         for movement in block.get('movements', ()):
-            series = build_guided_series(movement)
+            series = build_guided_series(movement, phase_profile=phase, payload=program.payload, on=on)
             if series:
                 movements.append({
                     'slug': movement['movement_slug'],
@@ -91,7 +97,7 @@ def record_set(*, account_id, plan_slug, session_id, movement_index, set_number,
         raise TrainingSessionConflict('sessão já encerrada')
     if session.program is None:
         raise TrainingSessionConflict('sessão antiga sem versão de programa; inicie outra sessão')
-    movements = day_plan(session.program, session.day_id)
+    movements = day_plan(session.program, session.day_id, on=timezone.localtime(session.started_at).date())
     if not 0 <= movement_index < len(movements):
         raise TrainingSessionInvalid('movimento não pertence a este dia')
     movement = movements[movement_index]
@@ -160,7 +166,7 @@ def finish_session(*, account_id, plan_slug, session_id, partial=False):
         return session, False
     if session.program is None:
         raise TrainingSessionConflict('sessão antiga sem versão de programa; inicie outra sessão')
-    movements = day_plan(session.program, session.day_id)
+    movements = day_plan(session.program, session.day_id, on=timezone.localtime(session.started_at).date())
     performed = session.sets.filter(status='performed')
     summary = performed.aggregate(sets=Count('id'), movements=Count('movement_index', distinct=True))
     recorded = set(performed.values_list('movement_index', 'set_number'))
@@ -192,6 +198,21 @@ def finish_session(*, account_id, plan_slug, session_id, partial=False):
 
         enqueue_outbox(
             topic=TOPIC_TRAINING_COMPLETED, aggregate_type='training_session',
+            aggregate_id=session.pk, version=1,
+        )
+
+    # Segunda mensagem independente, mesmo evento (molde de billing.py:
+    # duas chamadas de enqueue_outbox, cada uma com seu proprio retry e
+    # chave de idempotencia). Diferente do aviso ao aluno acima, este NAO
+    # fica dentro do `if not partial`: o staff precisa ser avisado tanto em
+    # treino completo quanto parcial (decisao de produto confirmada).
+    from .models import PublicWorkoutStaffPushSubscription
+    from .outbox import TOPIC_STAFF_TRAINING_COMPLETED, enqueue_outbox
+    if configured() and PublicWorkoutStaffPushSubscription.objects.filter(
+        revoked_at__isnull=True, credential__is_active=True,
+    ).exists():
+        enqueue_outbox(
+            topic=TOPIC_STAFF_TRAINING_COMPLETED, aggregate_type='training_session',
             aggregate_id=session.pk, version=1,
         )
     return session, True

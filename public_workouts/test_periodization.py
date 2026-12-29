@@ -9,6 +9,7 @@ from django.test import SimpleTestCase
 
 from public_workouts.periodization import (
     PHASE_PROFILES,
+    block_position,
     build_chart_points_from_weeks,
     current_phase_profile,
     current_week_number,
@@ -72,6 +73,32 @@ class CurrentWeekNumberTests(SimpleTestCase):
         payload = {'program_id': 'x', 'periodization': {'weeks': _SIX_WEEKS}}
 
         self.assertIsNone(current_week_number(payload, today=date(2026, 1, 10)))
+
+
+class BlockPositionTests(SimpleTestCase):
+    def test_first_lap_counts_days_until_block_repeats(self):
+        position = block_position(_payload_with_weeks(_SIX_WEEKS), today=date(2026, 2, 10))
+
+        self.assertEqual((position.week, position.total), (6, 6))
+        self.assertEqual(position.ends_on, date(2026, 2, 16))
+        self.assertEqual(position.days_until_end, 6)
+
+    def test_repeating_block_has_negative_days_until_end(self):
+        position = block_position(_payload_with_weeks(_SIX_WEEKS), today=date(2026, 2, 26))
+
+        self.assertEqual(position.week, 2)  # voltou pro inicio do ciclo
+        self.assertEqual(position.days_until_end, -10)
+
+    def test_falls_back_to_program_weeks_without_periodization(self):
+        position = block_position({'started_on': '2026-01-05', 'weeks': 4}, today=date(2026, 1, 5))
+
+        self.assertEqual((position.week, position.total), (1, 4))
+        self.assertEqual(position.ends_on, date(2026, 2, 2))
+
+    def test_none_before_start_or_without_data(self):
+        self.assertIsNone(block_position(_payload_with_weeks(_SIX_WEEKS), today=date(2026, 1, 4)))
+        self.assertIsNone(block_position({'weeks': 4}, today=date(2026, 1, 5)))
+        self.assertIsNone(block_position(None, today=date(2026, 1, 5)))
 
 
 class CurrentPhaseProfileTests(SimpleTestCase):
@@ -171,7 +198,8 @@ class SuggestProgressiveLoadKgTests(SimpleTestCase):
 
         result = suggest_progressive_load_kg(payload=payload, current_phase=PHASE_PROFILES['volume'], last_log=log)
 
-        expected_raw = 80.0 * (67 / 56)
+        # A razão 67/56 (+19,6%) é limitada a +10% por virada de fase.
+        expected_raw = 80.0 * 1.10
         expected_rounded = round(expected_raw / 2.5) * 2.5
         self.assertEqual(result, expected_rounded)
         self.assertGreater(result, 80.0)  # Volume > Adaptacao em intensidade -> sugere mais peso

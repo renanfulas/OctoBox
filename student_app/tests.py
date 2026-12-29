@@ -290,7 +290,9 @@ class StudentAppExperienceTests(TestCase):
         self.assertContains(response, 'data-mask="date"', html=False)
         self.assertContains(response, '/static/js/core/forms.js', html=False)
         self.assertContains(response, 'data-min-year="1900"', html=False)
-        self.assertContains(response, f'data-max-year="{timezone.localdate().year}"', html=False)
+        # +1: so' sanity-check de ano implausivel, ver max_birth_year em
+        # BaseStudentOnboardingForm.__init__ (student_app/forms.py).
+        self.assertContains(response, f'data-max-year="{timezone.localdate().year + 1}"', html=False)
         self.assertNotContains(response, '<span>E-mail</span>', html=False)
         self.assertContains(response, 'Seu e-mail será o mesmo validado no OAuth', html=False)
 
@@ -346,21 +348,25 @@ class StudentAppExperienceTests(TestCase):
     def test_mass_onboarding_rejects_birth_date_after_max_year(self):
         client = Client()
         self._set_mass_onboarding_session(client, provider_subject='provider-subject-future-birth')
-        future_year = timezone.localdate().year + 1
+        # max_year agora e' ano_corrente + 1 (sanity-check de ano implausivel,
+        # nao "nao pode ser futura" -- ver max_birth_year em
+        # student_app/forms.py), entao o ano precisa exceder esse teto pra
+        # continuar testando esta mensagem especificamente.
+        implausible_year = timezone.localdate().year + 2
 
         response = client.post(
             reverse('student-app-onboarding'),
             {
                 'full_name': 'Novo Aluno App',
                 'phone': '5511888888888',
-                'birth_date': f'01/01/{future_year}',
+                'birth_date': f'01/01/{implausible_year}',
                 'selected_plan': '',
             },
             follow=False,
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, f'O ano da data de nascimento precisa ser no máximo {timezone.localdate().year}.')
+        self.assertContains(response, f'O ano da data de nascimento precisa ser no máximo {timezone.localdate().year + 1}.')
         self.assertFalse(StudentIdentity.objects.filter(provider_subject='provider-subject-future-birth').exists())
 
     def test_mass_onboarding_accepts_minimum_birth_date(self):
@@ -386,13 +392,18 @@ class StudentAppExperienceTests(TestCase):
     def test_mass_onboarding_rejects_birth_date_later_in_the_current_year(self):
         client = Client()
         self._set_mass_onboarding_session(client, provider_subject='provider-subject-future-day')
+        # Calculado, nao fixo: 31/12 do ano corrente -- '31/12/2026' hardcoded
+        # deixa de ser futuro assim que o ano vira, quebrando o teste em
+        # silencio (mesma familia do bug achado no nightly, ver max_birth_year
+        # em student_app/forms.py).
+        last_day_of_year = date(timezone.localdate().year, 12, 31).strftime('%d/%m/%Y')
 
         response = client.post(
             reverse('student-app-onboarding'),
             {
                 'full_name': 'Novo Aluno App',
                 'phone': '5511888888888',
-                'birth_date': '31/12/2026',
+                'birth_date': last_day_of_year,
                 'selected_plan': '',
             },
             follow=False,
@@ -1575,11 +1586,16 @@ class StudentAppExperienceTests(TestCase):
             workout=workout, kind=WorkoutBlockKind.WARMUP, title='warmup',
             rounds=3, format_spec='3x', sort_order=1,
         )
+        SessionWorkoutBlock.objects.create(
+            workout=workout, kind=WorkoutBlockKind.STRENGTH, title='strength',
+            rounds=7, format_spec='7 rounds 80%', sort_order=2,
+        )
         response = self.client.get(reverse('student-app-wod'), {'session_id': session.pk})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Aquecimento')
         self.assertNotContains(response, '<h2>warmup</h2>', html=True)
         self.assertEqual(response.context['student_workout_day'].blocks[0].format_label, '3x')
+        self.assertEqual(response.context['student_workout_day'].blocks[1].format_label, '7 rounds 80%')
 
     def test_student_wod_route_renders_published_workout_day(self):
         StudentExerciseMax.objects.create(
@@ -2595,7 +2611,12 @@ class PublicWorkoutPwaTests(TestCase):
             self.assertNotIn(f'/renan/{other_slug}', sw_content, f'{other_slug} nao deveria estar no precache da juliana')
         self.assertIn('/renan/offline/', sw_content)
         self.assertNotIn('const PAGE_CACHE', sw_content)
-        self.assertIn('const validCaches = [STATIC_CACHE]', sw_content)
+        # F1: a página do dono vai para o IndexedDB, nunca para o Cache Storage.
+        self.assertIn("const PAGE_DB = 'curva-offline-pages'", sw_content)
+        # Só o cache estático e o pacote vigente do coach de voz sobrevivem ao activate.
+        self.assertIn('const validCaches = [STATIC_CACHE, `${COACH_CACHE_PREFIX}${COACH_PACK}`]', sw_content)
+        # Pré-cache sem ?v= fura o cache HTTP: senão guardaria o asset da versão anterior.
+        self.assertIn("cache.add(new Request(url, { cache: 'reload' }))", sw_content)
         self.assertIn('return await caches.match(OFFLINE_URL', sw_content)
         self.assertEqual(offline_response.status_code, 200)
         self.assertContains(offline_response, 'Sem conexão agora.')

@@ -41,6 +41,7 @@ from django.db import models as django_models
 from django.db import transaction
 from django.utils import timezone
 
+from .assessment_idempotency import create_assessment_once
 from .catalog import PUBLIC_WORKOUT_LIBRARY
 from .formulas import (
     Sex,
@@ -123,7 +124,7 @@ def record_assessment(
     measurements: dict | None = None,
     notes: str = '',
     sex: str = '',
-    height_cm=None,
+    height_cm=None, idempotency_key: str | None = None,
 ) -> dict:
     _validate_plan_slug(plan_slug)
     if weight_kg is not None and weight_kg <= 0:
@@ -138,16 +139,10 @@ def record_assessment(
     # chamador manda measured_at como string (o caso comum vindo de JSON).
     if isinstance(measured_at, str):
         measured_at = date.fromisoformat(measured_at)
-    assessment = PublicWorkoutAssessment.objects.create(
-        plan_slug=plan_slug,
-        measured_at=measured_at,
-        weight_kg=weight_kg,
-        body_fat_percent=body_fat_percent,
-        body_fat_source=body_fat_source,
-        measurements=measurements or {},
-        notes=notes,
-        sex=sex or '',
-        height_cm=height_cm,
+    assessment = create_assessment_once(
+        idempotency_key=idempotency_key, plan_slug=plan_slug, measured_at=measured_at, weight_kg=weight_kg,
+        body_fat_percent=body_fat_percent, body_fat_source=body_fat_source, measurements=measurements or {},
+        notes=notes, sex=sex or '', height_cm=height_cm,
     )
     return _serialize(assessment)
 
@@ -527,6 +522,9 @@ def publish_program(*, slug: str, payload: dict) -> PublicWorkoutProgram:
                     'curva_publication_without_work_item content_type=program content_id=%s subscription_id=%s',
                     program.pk, subscription.pk,
                 )
+            from public_workouts.operations import complete_block_renewal_work_items
+
+            complete_block_renewal_work_items(subscription=subscription, published_program=program)
             from public_workouts.acquisition import record_funnel_event
             from public_workouts.models import PublicWorkoutAcquisitionSession
             from public_workouts.outbox import TOPIC_PROGRAM_READY, enqueue_outbox

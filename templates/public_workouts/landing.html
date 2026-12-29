@@ -8,6 +8,11 @@
 <meta name="theme-color" content="#0a0e1a">
 <link rel="preload" href="{% static 'fonts/manrope/manrope-latin-variable.woff2' %}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{% static 'css/public_workouts/landing.css' %}?v={{ static_asset_version }}-curva5">
+{% if gift_code or gift_gone or gift_current_student %}<link rel="stylesheet" href="{% static 'css/public_workouts/christmas-gift.css' %}?v={{ static_asset_version }}">
+<meta property="og:title" content="Você ganhou um presente de Natal 🎁">
+<meta property="og:description" content="O primeiro mês da Curva (plano Essencial) por R$ 0.">
+<meta property="og:image" content="{{ gift_image_url }}">
+<meta property="og:type" content="website">{% endif %}
 </head>
 <body class="curva-landing{% if influencer_code %} curva-landing--partner{% endif %}" id="topo" data-funnel-enabled="{{ funnel_tracking_enabled|yesno:'true,false' }}" data-funnel-url="{% url 'public-workout-funnel-event' %}" data-partner-code="{{ influencer_code }}">
 {{ experiment_assignments|json_script:"curva-experiment-assignments" }}
@@ -92,6 +97,10 @@
 
 <section class="curva-section curva-pricing" id="curva-precos" aria-labelledby="curva-pricing-title">
   <div class="curva-page">
+    {% if gift_code %}<div class="natal-banner">
+      {% include 'public_workouts/partials/_christmas_art.html' %}
+      <div><p class="natal-banner__eyebrow">✦ Presente de Natal ✦</p><h3>Você ganhou o primeiro mês de presente.</h3><p class="natal-banner__text">No plano Essencial, o primeiro mês é <strong>R$ 0</strong>. O cartão é pedido agora; a partir do segundo mês são R$ 97 por mês, e você cancela quando quiser.</p></div>
+    </div>{% elif gift_current_student %}<div class="natal-banner natal-banner--gone"><p class="natal-banner__text">Esse presente é para quem ainda não é aluno. Nada foi cobrado, e a sua assinatura continua a mesma.</p></div>{% elif gift_gone %}<div class="natal-banner natal-banner--gone"><p class="natal-banner__text">Esse presente venceu. Os planos abaixo seguem disponíveis.</p></div>{% endif %}
     <div class="curva-pricing-heading">{% if influencer_name %}<p class="curva-eyebrow">INDICAÇÃO DA {{ influencer_name|upper }} · CONHEÇA A CURVA</p>{% else %}<p class="curva-eyebrow">O PRÓXIMO PASSO É SEU</p>{% endif %}<h2 id="curva-pricing-title">De quanto acompanhamento<br><span>você precisa hoje?</span></h2><p class="curva-section-lead">Comece pelo cuidado que faz sentido para a sua rotina.<br>Assinatura mensal. Cancele quando quiser. Garantia de 7 dias.</p></div>
     <nav class="curva-plan-guide" aria-label="Encontre o acompanhamento para você">
       <a href="#plano-essencial"><span>Quero organizar meu treino</span><strong>Essencial <span aria-hidden="true">↓</span></strong></a>
@@ -99,11 +108,11 @@
       <a href="#plano-premium"><span>Quero revisão toda semana</span><strong>Premium <span aria-hidden="true">↓</span></strong></a>
     </nav>
     <div class="curva-pricing-grid">
-      <article class="curva-price-card" id="plano-essencial" aria-labelledby="tier-essencial">
+      <article class="curva-price-card{% if gift_code %} natal-gifted{% endif %}" id="plano-essencial" aria-labelledby="tier-essencial">
         <p class="curva-plan-kicker">DIREÇÃO PARA O SEU TREINO</p><h3 class="curva-price-tier" id="tier-essencial">Essencial</h3><p class="curva-price-desc">Para quem quer treinar com estrutura e acompanhar o próprio progresso.</p>
-        <p class="curva-price-value"><span>R$</span> 97<small>/mês</small></p><p class="curva-plan-scope">Treino periodizado</p>
+        <p class="curva-price-value"><span>R$</span> 97<small>/mês</small></p>{% if gift_code %}<span class="natal-gift-price">🎁 1º mês por R$ 0 com o seu presente</span>{% endif %}<p class="curva-plan-scope">Treino periodizado</p>
         <ul class="curva-price-features"><li>Treino ajustado a cada ciclo</li><li>Registro de carga e progresso</li><li>Avaliação física periódica</li></ul><p class="curva-plan-detail">Não inclui acompanhamento nutricional.</p>
-        {% include 'public_workouts/_landing_signup_form.html' with tier='essencial' cta='Assinar Essencial' capacity=capacity_essencial %}
+        {% if gift_code %}{% include 'public_workouts/_landing_signup_form.html' with tier='essencial' cta='Resgatar meu presente' capacity=capacity_essencial gift=gift_code %}{% else %}{% include 'public_workouts/_landing_signup_form.html' with tier='essencial' cta='Assinar Essencial' capacity=capacity_essencial %}{% endif %}
       </article>
       <article class="curva-price-card curva-price-card--highlight" id="plano-completo" aria-labelledby="tier-completo">
         <p class="curva-price-badge">TREINO + NUTRIÇÃO <span aria-hidden="true">↗</span></p><p class="curva-plan-kicker">CUIDADO NAS DUAS FRENTES</p><h3 class="curva-price-tier" id="tier-completo">Completo</h3><p class="curva-price-desc">Para alinhar seu treino e sua alimentação com acompanhamento profissional.</p>
