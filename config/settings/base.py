@@ -534,24 +534,20 @@ if _default_db.get('ENGINE') in (
     _default_db['ENGINE'] = 'django_tenants.postgresql_backend'
 
 AUTH_PASSWORD_VALIDATORS = [
-    {
-        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
-    },
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 
 LANGUAGE_CODE = 'pt-br'
 TIME_ZONE = 'America/Sao_Paulo'
 USE_I18N = True
 USE_TZ = True
+
+# Django 6.1: sem isto o rótulo vazio dos selects vira "- Select an option -", sem tradução pt-BR, e o resumo de filtros
+# do financeiro (finance-filter-summary.js) deixa de reconhecê-lo. Chave de transição: sai no Django 2028.
+USE_BLANK_CHOICE_DASH = True
 
 STATIC_URL = '/static/'
 globals().update(build_release_path_settings(BASE_DIR))
