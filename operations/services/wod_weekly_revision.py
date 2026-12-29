@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import F
 from django.utils import timezone
 
-from student_app.models import WeeklyWodPlan
+from student_app.models import WeeklyWodPlan, WeeklyWodPlanStatus
 
 
 def save_weekly_plan_revision(plan, *, fields=None):
@@ -28,4 +28,16 @@ def save_weekly_plan_revision(plan, *, fields=None):
     return plan
 
 
-__all__ = ['save_weekly_plan_revision']
+def confirm_weekly_plan(plan):
+    """Registra que o coach conferiu e enviou a semana."""
+    normalization = (plan.parsed_payload or {}).get('weekly_normalization') or {}
+    accepting = normalization.get('status') == 'awaiting_coach_review'
+    if plan.status == WeeklyWodPlanStatus.CONFIRMED and not accepting:
+        return plan
+    if accepting:
+        normalization['status'] = 'coach_accepted'
+    plan.status = WeeklyWodPlanStatus.CONFIRMED
+    return save_weekly_plan_revision(plan, fields=('status', 'parsed_payload'))
+
+
+__all__ = ['confirm_weekly_plan', 'save_weekly_plan_revision']

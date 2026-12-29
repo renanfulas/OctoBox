@@ -42,4 +42,4 @@
     {% if journey.has_meal_plan and journey.plan_slug %}<a href="/renan/{{ journey.plan_slug }}#nutricao">Abrir plano alimentar</a>{% endif %}
     <a href="mailto:suporte@octoboxfit.com.br">Preciso de ajuda</a><form method="post" action="{% url 'public-workout-account-signout' %}">{% csrf_token %}<button type="submit">Sair</button></form>
   </nav>
-</main><script src="{% static 'js/public_workouts/account.js' %}" defer></script></body></html>
+</main><script src="{% static 'js/public_workouts/account.js' %}" defer></script>{% if christmas_gift_active %}{% include 'public_workouts/partials/_christmas_gift.html' %}{% endif %}</body></html>

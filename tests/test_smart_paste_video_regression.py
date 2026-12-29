@@ -4,16 +4,12 @@ import json
 from unittest.mock import patch
 
 from operations.forms import WeeklyWodReviewMovementForm
-from operations.services.wod_paste_freeform_parser import (
-    _freeform_should_take_over,
-    parse_weekly_wod_freeform,
-)
-from operations.services.wod_paste_parser import parse_weekly_wod_text
 from operations.services.wod_slug_resolver import (
     _call_anthropic,
     _parse_and_validate,
     _resolve_unknown_slugs_with_status,
 )
+from operations.services.wod_week_reader import parse_weekly_wod_text
 
 
 VIDEO_TUESDAY = """Terça
@@ -39,10 +35,7 @@ Wod 12m
 
 
 def test_video_tuesday_preserves_blocks_and_only_truly_ambiguous_movement():
-    canonical = parse_weekly_wod_text(VIDEO_TUESDAY)
-    freeform = parse_weekly_wod_freeform(VIDEO_TUESDAY)
-    assert _freeform_should_take_over(canonical, freeform)
-    day = freeform['days'][0]
+    day = parse_weekly_wod_text(VIDEO_TUESDAY)['days'][0]
     assert len(day['blocks']) == 5
     assert sum(len(block['movements']) for block in day['blocks']) == 10
     unresolved = [

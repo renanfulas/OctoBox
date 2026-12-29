@@ -6,7 +6,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from operations.services import wod_paste_parser
-from operations.services.wod_paste_parser import parse_weekly_wod_text
+from operations.services.wod_week_reader import parse_weekly_wod_text
 
 
 WOD_WEEK_FIXTURE = """
@@ -318,9 +318,10 @@ WOD EMOM 12 min''')
         self.assertEqual(friday_skill['movements'][0]['movement_slug'], 'squat_clean')
         self.assertEqual(friday_skill['movements'][1]['movement_slug'], 'hang_squat_clean')
 
-    def test_parser_marks_line_outside_day_as_warning(self):
-        parsed = parse_weekly_wod_text("Linha solta\nSegunda\nMobilidade")
+    def test_exercise_before_the_first_day_blocks_and_title_does_not(self):
+        parsed = parse_weekly_wod_text("Linha solta\n10 burpees\nSegunda\nMobilidade")
 
+        self.assertEqual(parsed['left_out'], ['Linha solta'])
         self.assertEqual(len(parsed['parse_warnings']), 1)
-        self.assertEqual(parsed['parse_warnings'][0]['line_number'], 1)
+        self.assertEqual(parsed['parse_warnings'][0]['line_number'], 2)
         self.assertIn('fora de um dia', parsed['parse_warnings'][0]['message'])

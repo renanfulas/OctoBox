@@ -1,21 +1,30 @@
-<!--
-ARQUIVO: workspace_planner_weekdays.html
-POR QUE ELE EXISTE:
-- Separa a seleção de dias do planejador recorrente.
-O QUE ESTE ARQUIVO FAZ:
-- Renderiza os checkboxes de dias da semana para o planejamento.
-PONTOS CRITICOS:
-- Depende de page.data.schedule_form.weekdays.
--->
-<div>
-    <span class="field-label">{{ page.data.schedule_form.weekdays.label }}</span>
-    <div class="weekday-picker">
-        {% for checkbox in page.data.schedule_form.weekdays %}
-        <label class="weekday-option">
-            {{ checkbox.tag }}
-            <span>{{ checkbox.choice_label }}</span>
-        </label>
-        {% endfor %}
+{% comment %}As datas delimitam o período. Os dias marcados definem as aulas.{% endcomment %}
+<section class="planner-group planner-period" aria-labelledby="planner-period">
+    <h3 id="planner-period"><span aria-hidden="true">03</span> Período e recorrência</h3>
+    <div class="planner-fields planner-dates">
+        {% include "includes/catalog/class_grid/planner/date_field.html" with field=form.start_date picker_label="Selecionar data inicial no calendário" only %}
+        {% include "includes/catalog/class_grid/planner/date_field.html" with field=form.end_date picker_label="Selecionar data final no calendário" only %}
     </div>
-    {% for error in page.data.schedule_form.weekdays.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
-</div>
+    <fieldset class="planner-week">
+        <legend>{{ form.weekdays.label }}</legend>
+        <div class="weekday-picker">
+            {% for checkbox in form.weekdays %}
+            <label class="planner-day">
+                {{ checkbox.tag }}
+                <span aria-hidden="true">{{ checkbox.choice_label|slice:":3" }}</span>
+                <span class="visually-hidden">{{ checkbox.choice_label }}</span>
+            </label>
+            {% endfor %}
+        </div>
+        <span class="form-error" id="planner-weekdays-error" role="alert">{{ form.weekdays.errors|join:" " }}</span>
+    </fieldset>
+    <div class="planner-summary" role="status" aria-live="polite" aria-atomic="true" hidden>
+        <div class="planner-estimate">
+            <strong data-planner-total></strong>
+            <span data-planner-times></span>
+        </div>
+        <div data-planner-first><span>Primeira aula</span><strong></strong></div>
+        <div data-planner-last><span>Última aula</span><strong></strong></div>
+    </div>
+    {% include "includes/catalog/class_grid/planner/field.html" with field=form.notes only %}
+</section>

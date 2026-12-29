@@ -1,0 +1,14 @@
+{% comment %}Alternativa para navegadores sem controle nativo de data.{% endcomment %}
+<dialog class="planner-calendar" id="planner-calendar" aria-labelledby="planner-calendar-label">
+    <h3 id="planner-calendar-label"></h3>
+    <header>
+        <button type="button" data-prev aria-label="Mês anterior">‹</button>
+        <strong data-month aria-live="polite"></strong>
+        <button type="button" data-next aria-label="Próximo mês">›</button>
+    </header>
+    <div class="planner-calendar-grid" aria-hidden="true">
+        <span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span>
+    </div>
+    <div class="planner-calendar-grid" data-days></div>
+    <button type="button" data-close>Cancelar</button>
+</dialog>

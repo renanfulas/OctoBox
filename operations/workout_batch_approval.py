@@ -16,10 +16,29 @@ PONTOS CRITICOS:
 
 from django.db import transaction
 
-from student_app.models import SessionWorkout, SessionWorkoutStatus
+from student_app.models import (
+    SessionWorkout,
+    SessionWorkoutRevision,
+    SessionWorkoutRevisionEvent,
+    SessionWorkoutStatus,
+)
 
 from .workout_approval_actions import approve_workout
 from .workout_support import build_workout_review_snapshot
+
+
+def workouts_needing_individual_approval(workouts):
+    """WODs que o lote pula: mudaram de forma sensível desde a última publicação."""
+    published_before = set(
+        SessionWorkoutRevision.objects.filter(
+            workout__in=workouts, event=SessionWorkoutRevisionEvent.PUBLISHED,
+        ).values_list('workout_id', flat=True)
+    )
+    return [
+        workout for workout in workouts
+        if workout.pk in published_before
+        and build_workout_review_snapshot(workout)['diff_snapshot']['is_sensitive']
+    ]
 
 
 def approve_non_sensitive_workouts_in_batch(*, actor, workout_ids, approval_reason):
@@ -32,7 +51,9 @@ def approve_non_sensitive_workouts_in_batch(*, actor, workout_ids, approval_reas
         }
 
     workouts = (
-        SessionWorkout.objects.select_related('session', 'session__coach', 'submitted_by')
+        # Trava só o WOD: desfazer/reenviar a semana disputa estas mesmas linhas.
+        SessionWorkout.objects.select_for_update(of=('self',))
+        .select_related('session', 'session__coach', 'submitted_by')
         .prefetch_related('blocks__movements')
         .filter(id__in=unique_ids)
         .order_by('submitted_at', 'session__scheduled_at', 'id')
@@ -68,4 +89,4 @@ def approve_non_sensitive_workouts_in_batch(*, actor, workout_ids, approval_reas
     }
 
 
-__all__ = ['approve_non_sensitive_workouts_in_batch']
+__all__ = ['approve_non_sensitive_workouts_in_batch', 'workouts_needing_individual_approval']

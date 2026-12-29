@@ -43,7 +43,7 @@ PONTOS CRITICOS:
                     {% else %}
                     <strong>{{ movement.movement_label }}</strong>
                     {% endif %}
-                    <span>{{ movement.prescription_label }}</span>
+                    {% if movement.prescription_label %}<span>{{ movement.prescription_label }}</span>{% endif %}
                     {% if movement.demo_video_url %}<a href="{{ movement.demo_video_url }}" target="_blank" rel="noopener noreferrer" class="student-wod-movement-video">Ver demonstração ↗</a>{% endif %}
                     {% if movement.is_scaled_alternative %}<small class="student-wod-movement-card__scaled">Alternativa escalada</small>{% endif %}
                     {% if movement.notes %}<small class="student-wod-movement-card__notes">{{ movement.notes }}</small>{% endif %}

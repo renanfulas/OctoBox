@@ -32,10 +32,7 @@ from operations.models import ClassSession
 
 
 class _DeletedSessionAuditTarget:
-    class _Meta:
-        model_name = 'classsession'
-
-    _meta = _Meta()
+    _meta = ClassSession._meta
 
     def __init__(self, result: DeletedClassSessionRecord):
         self.pk = result.id

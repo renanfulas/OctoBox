@@ -1,0 +1,171 @@
+{% with review=week.review %}
+<section class="wod-review{% if review.fixing %} wod-review--day{% endif %}" aria-labelledby="wod-week-title">
+    <header class="wod-review__head">
+        <div>
+            <h1 id="wod-week-title">{{ review.title }}</h1>
+            <p>{% if week.program_name %}{{ week.program_name }}, {% endif %}{{ week.range_label }}. Toque em qualquer linha para corrigir.</p>
+        </div>
+        <div class="wod-review__head-actions">
+            {% if review.is_resend %}<a class="button secondary" href="{{ week.done_href }}">Voltar sem reenviar</a>{% endif %}
+            {% if not review.fixing %}<a class="button secondary" href="{{ week.paste_href }}">Editar o texto</a>{% endif %}
+        </div>
+    </header>
+
+    {% if smart_paste_needs_acknowledgement %}
+    <div class="wod-review__changes" role="status">
+        <strong>O texto foi reorganizado. Confira o que mudou:</strong>
+        <ul>
+            {% for change in smart_paste_weekly_normalization.changes %}
+            <li>
+                {% if change.line_number %}<small>Linha {{ change.line_number }}</small>{% endif %}
+                <span><b>Você escreveu:</b> {{ change.source_text }}</span>
+                <span><b>Ficou:</b> {{ change.normalized_text }}</span>
+                {% if change.reason %}<span><b>Por quê:</b> {{ change.reason }}</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        <label class="wod-review__acknowledge">
+            <input type="checkbox" name="normalization_reviewed" value="yes" form="wod-send-form" required>
+            <span>Conferi e os treinos estão nos dias certos.</span>
+        </label>
+    </div>
+    {% endif %}
+
+    {% if smart_paste_should_auto_retry or smart_paste_unresolved_count %}
+    <form
+        method="post"
+        class="wod-review__retry"
+        hx-post="{% url 'workout-smart-paste' %}"
+        hx-target="#wod-week"
+        hx-swap="outerHTML"
+        hx-disabled-elt="find button"
+        {% if smart_paste_should_auto_retry %}hx-trigger="load, submit"{% endif %}
+    >
+        {% csrf_token %}
+        <input type="hidden" name="action" value="retry_auto_resolution">
+        <input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
+        <input type="hidden" name="plan_version" value="{{ weekly_plan.revision }}">
+        <input type="hidden" name="etapa" value="conferir">
+        <input type="hidden" name="dia" value="{{ review.fix_weekday }}">
+        <span>{{ smart_paste_unresolved_count }} linha{{ smart_paste_unresolved_count|pluralize }} em amarelo: não achei o exercício.</span>
+        <button class="wod-week__link" type="submit">Procurar de novo sozinho</button>
+        <span class="wod-review__retry-progress" role="status">Procurando…</span>
+    </form>
+    {% endif %}
+
+    <div class="wod-review__days">
+        {% for day in review.days %}
+        <section class="wod-day" aria-label="{{ day.name }}">
+            <header class="wod-day__head">
+                <h2>{{ day.name }}</h2>
+                <span class="wod-day__date">{{ day.date }}</span>
+                <span class="wod-day__classes">{{ day.classes_label }}</span>
+                {% for note in day.notes %}<span class="wod-day__note">{{ note }}</span>{% endfor %}
+            </header>
+            {% for block in day.blocks %}
+            <div class="wod-block">
+                <div class="wod-block__head"><h3>{{ block.title }}</h3>{% if block.meta %}<span>{{ block.meta }}</span>{% endif %}</div>
+                {% for line in block.lines %}
+                <div
+                    class="wod-line{% if line.is_doubt %} wod-line--doubt{% endif %}"
+                    {% if line.is_doubt %}id="duvida-{{ line.doubt_number }}" tabindex="-1"{% endif %}
+                    data-wod-line="{{ line.day_index }}-{{ line.block_index }}-{{ line.movement_index }}"
+                    data-text="{{ line.text }}"
+                    data-slug="{{ line.slug }}"
+                >
+                    {% if line.is_doubt %}
+                    <strong>{{ line.prefix }}{{ line.text }}</strong>
+                    {% if line.note %}<span class="wod-line__note">{{ line.note }}</span>{% endif %}
+                    <span>Não achei esse exercício.</span>
+                    <div class="wod-line__choices">
+                        <button class="button secondary" type="button" data-wod-line-open>Escolher exercício</button>
+                        <form method="post" hx-post="{% url 'workout-smart-paste' %}" hx-target="#wod-week" hx-swap="outerHTML" hx-disabled-elt="find button">
+                            {% include "operations/includes/wod_week_line_fields.html" %}
+                            <input type="hidden" name="movement_label_raw" value="{{ line.text }}">
+                            <input type="hidden" name="movement_slug" value="custom">
+                            <button class="button secondary" type="submit">Deixar como escrevi</button>
+                        </form>
+                    </div>
+                    {% else %}
+                    <button class="wod-line__open" type="button" data-wod-line-open>{{ line.prefix }}{{ line.text }}{% if line.name %}<span>{{ line.name }}</span>{% endif %}{% if line.note %}<span class="wod-line__note">{{ line.note }}</span>{% endif %}</button>
+                    {% endif %}
+                </div>
+                {% endfor %}
+                {% if block.note %}<p class="wod-block__note">{{ block.note }}</p>{% endif %}
+            </div>
+            {% endfor %}
+        </section>
+        {% endfor %}
+    </div>
+
+    {% if review.notes %}
+    <ul class="wod-review__notes">
+        {% for note in review.notes %}
+        <li>
+            {% if note.names %}
+            <details><summary><strong>{{ note.title }}</strong> {{ note.summary }}</summary><p>{{ note.names|join:", " }}.</p></details>
+            {% else %}<strong>{{ note.title }}</strong> {{ note.text }}{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    <template id="wod-line-editor">
+        <form class="wod-line-editor" method="post" hx-post="{% url 'workout-smart-paste' %}" hx-target="#wod-week" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
+            {% include "operations/includes/wod_week_line_fields.html" with line=None %}
+            <label><span>O aluno vai ler</span><input type="text" name="movement_label_raw" maxlength="120" required autocomplete="off"></label>
+            <label>
+                <span>Exercício</span>
+                <select name="movement_slug">
+                    <option value="">Reconhecer pelo texto</option>
+                    <option value="custom">Usar só o nome escrito</option>
+                    {% for option in movement_options %}<option value="{{ option.slug }}">{{ option.name }}</option>{% endfor %}
+                </select>
+            </label>
+            <div class="wod-line-editor__actions">
+                <button class="button" type="submit">Salvar</button>
+                <button class="button secondary" type="button" data-wod-line-cancel>Cancelar</button>
+            </div>
+        </form>
+    </template>
+</section>
+
+<footer class="wod-week__bar">
+    {% if review.blocked_reason and not review.doubts %}
+    <p>{{ review.blocked_reason }}</p>
+    <a class="button wod-week__primary" href="{{ review.blocked_href }}">{{ review.blocked_action }}</a>
+    {% elif review.doubts %}
+    <p>{{ review.foot_note }}</p>
+    <a class="button wod-week__primary" href="#duvida-1" data-wod-first-doubt>{{ review.primary_label }}</a>
+    {% elif review.is_resend %}
+    <p>{{ review.foot_note }}</p>
+    {% if review.target_count %}
+    <form method="post" id="wod-send-form" hx-post="{% url 'workout-smart-paste' %}" hx-target="#wod-week" hx-swap="outerHTML" hx-disabled-elt="find button">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="resend_week">
+        <input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
+        <input type="hidden" name="plan_version" value="{{ weekly_plan.revision }}">
+        <input type="hidden" name="etapa" value="conferir">
+        <input type="hidden" name="dia" value="{{ review.fix_weekday }}">
+        <button class="button wod-week__primary" type="submit" data-busy-label="Reenviando…">{{ review.primary_label }}</button>
+    </form>
+    {% else %}
+    <a class="button wod-week__primary" href="{{ week.done_href }}">Voltar</a>
+    {% endif %}
+    {% else %}
+    <p>{{ review.foot_note }}</p>
+    <form method="post" id="wod-send-form" hx-post="{% url 'workout-smart-paste' %}" hx-target="#wod-week" hx-swap="outerHTML" hx-disabled-elt="find button">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_projection">
+        <input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
+        <input type="hidden" name="idempotency_key" value="{{ projection_preview.intent_id }}">
+        <input type="hidden" name="preview_token" value="{{ projection_preview.confirm_token }}">
+        <input type="hidden" name="target_week_start" value="{{ projection_preview.target_week_start|date:'d/m/Y' }}">
+        {% for class_type in projection_preview.class_types %}<input type="hidden" name="class_types" value="{{ class_type }}">{% endfor %}
+        {% comment %}A lista "Sem vídeo de demonstração" está visível acima deste botão.{% endcomment %}
+        <input type="hidden" name="acknowledge_unlinked_movements" value="yes">
+        <button class="button wod-week__primary" type="submit" data-busy-label="Enviando…">{{ review.primary_label }}</button>
+    </form>
+    {% endif %}
+</footer>
+{% endwith %}

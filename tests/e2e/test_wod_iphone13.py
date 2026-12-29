@@ -115,11 +115,11 @@ def test_iphone13_native_calendar_receives_repeated_taps(
         picker.tap()
         expect(field).to_have_value(original)
         # WebKit no Windows não disponibiliza a folha nativa do iOS para automação.
-        page.locator('input[name="label"]').tap()
+        page.locator('#wod-week-title').tap()
     assert page.evaluate('calendarTaps') == [True, True, True]
     assert picker.evaluate('el => !el.hidden && el.tabIndex >= 0')
     picker.fill('2026-09-30')
-    page.locator('input[name="label"]').tap()  # WebKit emite change ao encerrar a edição.
+    page.locator('#wod-week-title').tap()  # WebKit emite change ao encerrar a edição.
     expect(field).to_have_value('28/09/2026')
     expect(picker).to_have_value('2026-09-28')
     assert_no_overflow(page)
@@ -249,6 +249,7 @@ def test_daily_draft_can_be_edited_after_recovering_a_conflict(
         other_source.blur()
         expect(other.locator('[data-wod-draft-status]')).to_contain_text('Rascunho salvo no servidor')
 
+        page.bring_to_front()
         source.fill('Edição concorrente na primeira aba')
         source.blur()
         recover = page.locator('[data-wod-draft-recover]')

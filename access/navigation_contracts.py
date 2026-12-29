@@ -66,6 +66,14 @@ _NAV_CONTRACTS = {
     'reports-hub': ('reports-hub', 'relatorios'),
     'coach-workspace': ('coach-workspace', 'operacao'),
     'whatsapp-workspace': ('whatsapp', 'whatsapp'),
+    'workout-smart-paste': ('generic', 'wod'),
+    'workout-planner': ('generic', 'wod'),
+    'workout-editor-home': ('generic', 'wod'),
+    'coach-session-workout-editor': ('generic', 'wod'),
+    'workout-template-management': ('generic', 'wod'),
+    'workout-approval-board': ('generic', 'wod'),
+    'workout-publication-history': ('generic', 'wod'),
+    'workout-student-rm-quick-edit': ('generic', 'wod'),
 }
 
 

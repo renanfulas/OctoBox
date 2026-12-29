@@ -79,6 +79,7 @@ def _render_public_workout_html(
     """
     plan = _get_public_workout_entry(plan_slug)
 
+    from public_workouts import christmas_gift
     from public_workouts.models import PublicWorkoutAccount, PublicWorkoutSubscription
     from public_workouts.push import configured as curva_push_configured
     from public_workouts.progress_snapshot import build_progress_snapshots
@@ -199,6 +200,12 @@ def _render_public_workout_html(
         'push_public_key': getattr(settings, 'STUDENT_WEB_PUSH_VAPID_PUBLIC_KEY', '').strip(),
         'push_configured': curva_push_configured(),
         'coach_voice_enabled': coach_voice_enabled_for(plan.slug),
+        # Fora do onboarding e do treino em andamento: o presente nao interrompe.
+        'christmas_gift_active': (
+            account_id is not None and not preview_mode and guided_session is None
+            and not show_onboarding_wizard and christmas_gift.popup_open()
+        ),
+        'gift_scope': account_id or '',
     })
 
 

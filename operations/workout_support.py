@@ -231,7 +231,7 @@ def build_workout_review_snapshot(workout):
     )[:6]
     student_preview_current = build_student_preview_payload(
         session_title=workout.session.title,
-        session_scheduled_label=workout.session.scheduled_at.strftime('%d/%m %H:%M'),
+        session_scheduled_label=timezone.localtime(workout.session.scheduled_at).strftime('%d/%m %H:%M'),
         coach_name=workout.session.coach.get_full_name() if workout.session.coach else 'Equipe OctoBox',
         workout_title=workout.title or workout.session.title,
         coach_notes=workout.coach_notes,
@@ -241,7 +241,7 @@ def build_workout_review_snapshot(workout):
     if last_published_revision is not None:
         student_preview_previous = build_student_preview_payload(
             session_title=workout.session.title,
-            session_scheduled_label=workout.session.scheduled_at.strftime('%d/%m %H:%M'),
+            session_scheduled_label=timezone.localtime(workout.session.scheduled_at).strftime('%d/%m %H:%M'),
             coach_name=workout.session.coach.get_full_name() if workout.session.coach else 'Equipe OctoBox',
             workout_title=previous_snapshot.get('title') or workout.session.title,
             coach_notes=previous_snapshot.get('coach_notes', ''),

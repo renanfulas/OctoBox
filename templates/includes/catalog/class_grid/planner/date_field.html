@@ -1,0 +1,13 @@
+{% comment %}A data digitável é o único valor enviado. O calendário auxilia a seleção.{% endcomment %}
+<div class="planner-field">
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    <div class="planner-date">
+        {{ field }}
+        <div class="native-date-control planner-picker" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
+            <span aria-hidden="true">Calendário</span>
+            {% include "includes/ui/forms/native_date_input.html" with picker_id=field.id_for_label|add:"_picker" picker_value=field.value|date:"Y-m-d" picker_aria_label=picker_label only %}
+        </div>
+    </div>
+    <span class="form-error" role="alert" id="{{ field.id_for_label }}_error">{{ field.errors|join:" " }}</span>
+</div>

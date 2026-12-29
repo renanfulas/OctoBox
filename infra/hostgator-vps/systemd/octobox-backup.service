@@ -1,5 +1,6 @@
 [Unit]
 Description=OctoBOX PostgreSQL backup and remote sync
+OnFailure=octobox-alert@%n.service
 After=network-online.target postgresql.service
 Wants=network-online.target
 

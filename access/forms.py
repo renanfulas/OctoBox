@@ -16,14 +16,10 @@ PONTOS CRITICOS:
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 
-from .roles import ROLE_DEFINITIONS, ROLE_HONEYPOT
+from .roles import OPERATIONAL_ROLE_DEFINITIONS
 
 
-OPERATIONAL_ROLE_CHOICES = [
-    (role.slug, role.label)
-    for role in ROLE_DEFINITIONS
-    if role.slug != ROLE_HONEYPOT
-]
+OPERATIONAL_ROLE_CHOICES = [(role.slug, role.label) for role in OPERATIONAL_ROLE_DEFINITIONS]
 
 
 class AccessAuthenticationForm(AuthenticationForm):

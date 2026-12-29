@@ -1,0 +1,11 @@
+[Unit]
+Description=OctoBOX aviso de falha por e-mail (%i)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/srv/octobox/shared/octobox.env
+ExecStart=/bin/bash /srv/octobox/current/scripts/linux/notify_failure.sh %i
+User=octobox
+Group=octobox
+SupplementaryGroups=systemd-journal
+StateDirectory=octobox-alert

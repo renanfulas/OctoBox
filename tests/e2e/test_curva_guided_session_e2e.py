@@ -2,11 +2,13 @@
 
 import os
 import json
+import time
 from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.db import IntegrityError
 from django.test import override_settings
 from django.utils import timezone
 from playwright.sync_api import Page, expect
@@ -45,7 +47,7 @@ _ALLOW_NOTIFICATIONS = """
 
 @pytest.fixture(autouse=True)
 def _cleanup_guided_e2e(django_db_blocker):
-    def cleanup():
+    def delete_rows():
         with django_db_blocker.unblock():
             from public_workouts.models import (
                 PublicWorkoutAccount, PublicWorkoutMovement, PublicWorkoutOutboxMessage,
@@ -68,6 +70,18 @@ def _cleanup_guided_e2e(django_db_blocker):
             PublicWorkoutMovement.objects.filter(slug=_MOVEMENT_SLUG).delete()
             PublicWorkoutMovement.objects.filter(slug=_SECOND_MOVEMENT_SLUG).delete()
             PublicWorkoutMovement.objects.filter(slug=_THIRD_MOVEMENT_SLUG).delete()
+
+    def cleanup():
+        # O navegador já fechou, mas o live_server pode estar terminando um envio
+        # que a página disparou: a série entra depois de o delete listar o que
+        # apagar e a FK recusa o commit. Não chegam envios novos, então repetir basta.
+        for attempt in range(5):
+            try:
+                return delete_rows()
+            except IntegrityError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.5)
 
     cleanup()
     yield

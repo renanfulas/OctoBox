@@ -41,6 +41,8 @@ fi
 for binary in pg_dump psql python3; do
   command -v "$binary" >/dev/null 2>&1 || { echo "${binary} nao encontrado no PATH" >&2; exit 3; }
 done
+# shellcheck source=scripts/linux/pg_client.sh
+source "$SCRIPT_DIR/pg_client.sh"
 
 mkdir -p "$OUTPUT_DIR"
 timestamp="$(date -u +%Y%m%d-%H%M%S)"
@@ -49,7 +51,14 @@ partial_destination="${destination}.partial"
 manifest="${destination}.manifest.json"
 trap 'rm -f -- "$partial_destination"' EXIT
 
-pg_dump --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$DATABASE" \
+server_version="$(psql --host "$HOST" --port "$PORT" --username "$USER_NAME" \
+  --dbname "$DATABASE" --tuples-only --no-align --command 'SHOW server_version')"
+server_version_num="$(psql --host "$HOST" --port "$PORT" --username "$USER_NAME" \
+  --dbname "$DATABASE" --tuples-only --no-align --command 'SHOW server_version_num')"
+# pg_dump do mesmo major do servidor: o arquivo fica legivel pelo pg_restore dele.
+PG_DUMP="$(octobox_pg_bin pg_dump "$((server_version_num / 10000))")"
+
+"$PG_DUMP" --host "$HOST" --port "$PORT" --username "$USER_NAME" --dbname "$DATABASE" \
   --format custom --file "$partial_destination"
 if [[ ! -s "$partial_destination" ]]; then
   echo "Dump PostgreSQL ausente ou vazio." >&2
@@ -57,11 +66,7 @@ if [[ ! -s "$partial_destination" ]]; then
 fi
 mv -- "$partial_destination" "$destination"
 
-server_version="$(psql --host "$HOST" --port "$PORT" --username "$USER_NAME" \
-  --dbname "$DATABASE" --tuples-only --no-align --command 'SHOW server_version')"
-server_version_num="$(psql --host "$HOST" --port "$PORT" --username "$USER_NAME" \
-  --dbname "$DATABASE" --tuples-only --no-align --command 'SHOW server_version_num')"
-pg_dump_version="$(pg_dump --version)"
+pg_dump_version="$("$PG_DUMP" --version)"
 python3 "$SCRIPT_DIR/tenant_backup_manifest.py" create-full \
   --dump "$destination" --manifest "$manifest" --database "$DATABASE" \
   --server-version "$server_version" --server-version-num "$server_version_num" \
