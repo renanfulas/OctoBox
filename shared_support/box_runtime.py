@@ -18,6 +18,8 @@ import re
 
 
 DEFAULT_BOX_RUNTIME_SLUG = 'control'
+# Captured once when this module is imported by the worker process.
+LOADED_RELEASE_SHA = os.getenv('OCTOBOX_RELEASE_SHA', '').strip().lower() or None
 
 
 def normalize_box_runtime_slug(value: str | None) -> str:
@@ -102,6 +104,41 @@ def box_scoped_filename(filename: str) -> str:
     return name if name.startswith(prefix) else f'{prefix}{name}'
 
 
+def get_deployed_commit_sha() -> str | None:
+    """Le o SHA do commit que o deploy escreveu no disco, se houver.
+
+    POR QUE: producao ficou 17 dias (10/08-27/08) rodando codigo desatualizado
+    porque o deploy automatico falhava silenciosamente (chave SSH perdida em
+    rebuild) e nada comparava "o que esta rodando" com "o que devia estar
+    rodando". Expor esse SHA no healthcheck (api/v1/health/) permite que um
+    job de CI separado detecte o descompasso sem precisar de SSH.
+
+    O arquivo e escrito pelo job `deploy` em .github/workflows/deploy-vps.yml
+    logo apos `git reset --hard origin/main`. Local dev/CI nunca tem esse
+    arquivo — retorna None, e o healthcheck expoe null (nao quebra nada).
+    """
+    path = os.getenv(
+        'OCTOBOX_DEPLOYED_SHA_FILE',
+        '/srv/octobox/shared/deploy-state/deployed_sha',
+    )
+    try:
+        with open(path, encoding='utf-8') as handle:
+            sha = handle.read().strip()
+        return sha or None
+    except OSError:
+        return None
+
+
+def get_loaded_release_sha() -> str | None:
+    """Return the immutable SHA captured by this worker at process start.
+
+    Unlike ``get_deployed_commit_sha()``, this value comes from the worker's
+    boot environment. It therefore exposes a stale worker after `current` has
+    moved to another release.
+    """
+    return LOADED_RELEASE_SHA
+
+
 def box_scoped_export_dir(media_root: str) -> str:
     """Diretorio de exports isolado por box: ``<media_root>/exports/<slug>/``.
 
@@ -120,5 +157,7 @@ __all__ = [
     'build_box_cache_key_prefix',
     'get_box_runtime_namespace',
     'get_box_runtime_slug',
+    'get_deployed_commit_sha',
+    'get_loaded_release_sha',
     'normalize_box_runtime_slug',
 ]

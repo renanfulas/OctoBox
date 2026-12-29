@@ -15,19 +15,32 @@ REGRA INEGOCIAVEL:
 
 # Restore — HostGator VPS
 
+> Este runbook trata do restore **full** em banco isolado. Para recuperar seletivamente um box,
+> o dump tenant não é autossuficiente: exige base full com referências shared e reconciliação
+> de vínculos/efeitos externos. Use o [drill de restore por tenant](../restore-and-rollback-drill.md#parte-c-drill-de-restore-por-tenant)
+> e o [inventário F1](../../testing/tenant-restore-inventory-2026-10-23.md). O F2 ainda não foi
+> executado; não rode restore tenant diretamente no banco ativo.
+
 Restore tem dois usos: **prova periódica** (provar que o backup presta) e **recuperação real**
 (desastre). Os dois usam **banco isolado** — nunca o banco vivo.
 
 ## 1. Trazer o dump do R2 (se não estiver mais local)
 
 ```bash
-# listar o que existe no R2
-rclone lsf r2:octobox-backups/octoboxfit-production/ | tail
+# o destino vem do octobox.env (OCTOBOX_BACKUP_REMOTE e ..._PREFIX)
+sudo -i
+set -a && source /srv/octobox/shared/octobox.env && set +a
+REMOTE="$OCTOBOX_BACKUP_REMOTE/$OCTOBOX_BACKUP_REMOTE_PREFIX"
 
-# baixar o dump escolhido para a VPS
-rclone copyto r2:octobox-backups/octoboxfit-production/octobox-AAAAmmdd-HHmmss.dump \
+rclone lsf "$REMOTE/" | tail
+rclone copyto "$REMOTE/octobox-AAAAmmdd-HHmmss.dump" \
   /srv/octobox/backups/octobox-AAAAmmdd-HHmmss.dump
 ```
+
+> **Versão do `pg_restore`:** a VPS tem clientes 14 e 16. Dumps gerados até
+> dezembro/2026 saíram no formato 16, e o `pg_restore` padrão (14) os recusa com
+> `unsupported version (1.15) in file header`. Para esses, use
+> `/usr/lib/postgresql/16/bin/pg_restore`.
 
 ## 2. Criar o banco isolado
 
@@ -38,7 +51,7 @@ CREATE DATABASE octobox_restore_test OWNER octobox_app;
 ## 3. Restaurar nele — `pg_restore`
 
 ```bash
-PGPASSWORD='<senha>' pg_restore \
+PGPASSWORD='<senha>' /usr/lib/postgresql/16/bin/pg_restore \
   --host 127.0.0.1 --port 5432 \
   --username octobox_app \
   --dbname octobox_restore_test \

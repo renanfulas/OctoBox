@@ -1,0 +1,638 @@
+/*
+ARQUIVO: semana de WOD (Colar, Conferir, Pronto). Estilos exclusivos da página.
+
+PONTOS CRITICOS:
+- a tela é um texto para conferir: cor só aparece em dúvida, foco e ação.
+- o input nativo do calendário cobre o botão visual; o Safari precisa do toque real.
+- as cores saem dos tokens do tema; os poucos ajustes abaixo garantem leitura
+  (4,5:1) onde o acento do tema é claro demais para texto pequeno.
+*/
+
+.smart-paste-shell {
+    --wod-link: #2456c9;
+    --wod-line-hover: color-mix(in srgb, var(--theme-accent-support) 10%, transparent);
+    --wod-surface: #ffffff;
+    --wod-field-border: #8396b4;
+    --wod-doubt-bg: #fff6e3;
+    --wod-doubt-border: #d9a03a;
+    --wod-doubt-ink: #5c3c00;
+    --wod-ok-ink: #0b6b4b;
+    --wod-wait-ink: #7a4d00;
+    --wod-alert-ink: #a3213f;
+    --wod-alert-bg: #fdeef1;
+    --wod-primary: #2456c9;
+    --wod-primary-ink: #ffffff;
+    gap: 1.25rem;
+}
+
+/* O fundo global herda, no escuro, o brilho branco do tema claro (o apelido é
+   resolvido em :root). Aqui ele apagava o título; a correção geral é em tokens. */
+body[data-theme="dark"] { --fdw-stage-depth: var(--theme-bg-stage-depth); }
+
+body[data-theme="dark"] .smart-paste-shell {
+    --wod-link: #8fc4ff;
+    --wod-surface: #111a2b;
+    --wod-field-border: #5f7394;
+    --wod-doubt-bg: #2b2210;
+    --wod-doubt-border: #b98320;
+    --wod-doubt-ink: #ffdd9c;
+    --wod-ok-ink: #5fe3b2;
+    --wod-wait-ink: #ffcf7a;
+    --wod-alert-ink: #ffa5b6;
+    --wod-alert-bg: #2f1620;
+    --wod-primary: #00d5ee;
+    --wod-primary-ink: #04131f;
+}
+
+/* ---------- Estrutura comum ---------- */
+
+/* Foco pelo teclado nunca fica escondido atrás do topo nem da barra de ação. */
+html:has(.wod-week__bar) { scroll-padding: 8rem 0; }
+
+.wod-week {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    min-width: 0;
+    color: var(--theme-text-primary);
+}
+
+.wod-week h1,
+.wod-week h2,
+.wod-week h3,
+.wod-week p {
+    margin: 0;
+}
+
+.wod-week h1 {
+    font-family: var(--font-display);
+    font-size: clamp(1.5rem, 1.2rem + 1vw, 1.875rem);
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+}
+
+.wod-week__steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+    color: var(--theme-text-muted);
+}
+
+.wod-week__steps [aria-current] {
+    color: var(--wod-link);
+    font-weight: 800;
+}
+
+.wod-week__hint {
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--theme-text-secondary);
+}
+
+.wod-week a:not(.button) {
+    color: var(--wod-link);
+}
+
+.wod-week__link {
+    min-height: 44px;
+    padding: 0 0.25rem;
+    border: 0;
+    background: transparent;
+    color: var(--wod-link);
+    font: 600 0.875rem/1.3 var(--font-body);
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+a.wod-week__link {
+    display: inline-flex;
+    align-items: center;
+}
+
+/* O id vence os gradientes e sombras globais de .button, inclusive no escuro:
+   aqui só existe uma ação principal por etapa, e ela é uma cor chapada. */
+#wod-week .button {
+    min-height: 44px;
+    border-radius: 12px;
+    font-family: var(--font-body);
+    box-shadow: none;
+}
+
+#wod-week .button.secondary {
+    border-color: var(--wod-field-border);
+    background: var(--wod-surface);
+    color: var(--theme-text-primary);
+}
+
+#wod-week .button.secondary:hover { border-color: var(--wod-link); }
+
+#wod-week .button.wod-week__primary,
+#wod-week .wod-line-editor .button[type="submit"] {
+    border-color: transparent;
+    background: var(--wod-primary);
+    color: var(--wod-primary-ink);
+}
+
+#wod-week .button.wod-week__primary:hover,
+#wod-week .wod-line-editor .button[type="submit"]:hover {
+    background: color-mix(in srgb, var(--wod-primary) 88%, var(--theme-text-primary));
+}
+
+#wod-week .button.wod-week__primary {
+    min-height: 52px;
+    padding-inline: 1.75rem;
+    border-radius: 14px;
+    font-size: 1rem;
+}
+
+#wod-week .button[disabled] {
+    opacity: 0.7;
+    cursor: progress;
+    transform: none;
+}
+
+.wod-week :is(a, button, input, select, textarea, summary, .wod-line--doubt):focus-visible {
+    outline: 3px solid var(--theme-accent-support);
+    outline-offset: 2px;
+}
+
+.wod-week__alert {
+    padding: 1rem 1.25rem;
+    border: 1px solid color-mix(in srgb, var(--wod-alert-ink) 40%, transparent);
+    border-radius: 14px;
+    background: var(--wod-alert-bg);
+    color: var(--wod-alert-ink);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
+
+.wod-week__alert > * + * { margin-top: 0.5rem; }
+.wod-week__alert ul { margin: 0.5rem 0 0; padding-left: 1.125rem; }
+.wod-week__alert:focus { outline: none; }
+
+/* ---------- 1. Colar ---------- */
+
+.wod-paste {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    width: 100%;
+    max-width: 760px;
+}
+
+.smart-paste-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.wod-paste__context {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem 2rem;
+}
+
+.wod-paste__field,
+.smart-paste-date-field,
+.wod-paste__source {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.wod-paste__field { flex: 1 1 220px; }
+.wod-paste__week { flex: 1 1 300px; }
+
+.wod-paste__field > span,
+.smart-paste-date-field > label,
+.wod-paste__source-head label,
+.wod-line-editor label > span,
+.wod-done__more label > span {
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: var(--theme-text-primary);
+}
+
+.wod-week :is(input[type="text"], select, textarea) {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 0.75rem;
+    border: 1px solid var(--wod-field-border);
+    border-radius: 12px;
+    background: var(--wod-surface);
+    color: var(--theme-text-primary);
+    font: 500 1rem/1.4 var(--font-body);
+    box-shadow: none;
+}
+
+.wod-week textarea.smart-paste-textarea {
+    min-height: clamp(18rem, 52vh, 34rem);
+    padding: 1rem;
+    border-radius: 16px;
+    line-height: 1.6;
+    resize: vertical;
+}
+
+.wod-paste__source-head,
+.wod-paste__draft {
+    /* Mantém a altura dos controles mesmo enquanto o rascunho carrega. */
+    min-height: 44px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1rem;
+}
+
+.wod-paste__source-head { justify-content: space-between; }
+
+.wod-paste__days {
+    min-width: 0;
+    margin: 0;
+    border-color: var(--wod-doubt-border);
+    background: var(--wod-doubt-bg);
+    color: var(--wod-doubt-ink);
+}
+
+.wod-paste__days legend { float: left; width: 100%; padding: 0; font-weight: 700; }
+.wod-paste__days legend + * { clear: both; }
+.wod-paste__days > div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.wod-paste__days .button { flex: 1 1 96px; min-height: 44px; }
+
+.wod-paste__duplicates {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 0.75rem;
+}
+
+.wod-paste__duplicates pre {
+    margin: 0;
+    padding: 0.75rem;
+    border-radius: 10px;
+    background: var(--wod-surface);
+    color: var(--theme-text-primary);
+    font: 500 0.875rem/1.5 var(--font-body);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.wod-paste__recent h2 { font-size: 0.875rem; font-weight: 700; }
+
+.wod-paste__recent ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.9375rem;
+}
+
+.wod-paste__recent li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.75rem;
+    color: var(--theme-text-secondary);
+}
+
+.wod-paste__recent a { padding: 0.625rem 0; font-weight: 600; }
+
+.smart-paste-date-input-wrap {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.wod-week .smart-paste-date-input-wrap input[data-smart-date-input] {
+    flex: 0 0 auto;
+    width: 9.25rem;
+    text-align: center;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.smart-paste-monday-hint {
+    flex-basis: 100%;
+    font-size: 0.875rem;
+    color: var(--theme-text-secondary);
+}
+
+.smart-paste-date-picker-control:focus-within {
+    outline: 3px solid var(--theme-accent-support);
+    outline-offset: 2px;
+}
+
+.smart-paste-date-trigger {
+    gap: 0.5rem;
+    pointer-events: none;
+}
+
+/* ---------- 2. Conferir ---------- */
+
+.wod-review {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+}
+
+.wod-review__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+}
+
+.wod-review__head p,
+.wod-done header p {
+    margin-top: 0.375rem;
+    line-height: 1.5;
+    color: var(--theme-text-secondary);
+}
+
+.wod-review__head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.wod-review__retry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1rem;
+    font-size: 0.9375rem;
+    color: var(--theme-text-secondary);
+}
+
+.wod-review__retry-progress { display: none; }
+.wod-review__retry.htmx-request .wod-review__retry-progress { display: inline; }
+.wod-review__retry.htmx-request .wod-week__link { display: none; }
+
+.wod-review__changes {
+    padding: 1.25rem;
+    border: 1px solid var(--wod-doubt-border);
+    border-radius: 16px;
+    background: var(--wod-doubt-bg);
+}
+
+.wod-review__changes ul {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0.75rem 0;
+    padding: 0;
+    list-style: none;
+}
+
+.wod-review__changes li { display: grid; gap: 0.125rem; font-size: 0.9375rem; overflow-wrap: anywhere; }
+
+.wod-review__acknowledge {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 44px;
+    font-weight: 700;
+}
+
+.wod-review__acknowledge input { width: 22px; height: 22px; min-height: 0; flex: 0 0 auto; }
+
+/* Lado a lado quando cabem as cinco colunas; um dia por linha no celular.
+   O salto evita duas colunas espremidas no meio do caminho. */
+.wod-review__days {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.wod-day {
+    display: flex;
+    flex: 1 1 clamp(170px, calc((700px - 100%) * 999), 100%);
+    flex-direction: column;
+    gap: 0.875rem;
+    min-width: 0;
+    padding: 1rem 0.75rem 0.75rem;
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 16px;
+    background: var(--wod-surface);
+}
+
+.wod-review--day .wod-day { max-width: 520px; }
+
+.wod-day__head {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    gap: 0.125rem 0.5rem;
+    padding: 0 0.375rem;
+}
+
+.wod-day__head h2 { font-size: 1.1875rem; font-weight: 800; letter-spacing: -0.01em; }
+
+.wod-day__date {
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--theme-text-secondary);
+}
+
+.wod-day__classes,
+.wod-day__note { grid-column: 1 / -1; font-size: 0.875rem; line-height: 1.4; }
+.wod-day__classes { font-weight: 600; color: var(--wod-link); }
+.wod-day__note { color: var(--wod-wait-ink); }
+
+.wod-block {
+    display: flex;
+    flex-direction: column;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--theme-border-soft);
+}
+
+.wod-block__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.125rem 0.5rem;
+    padding: 0 0.375rem 0.125rem;
+}
+
+.wod-block__head h3 { font-size: 0.9375rem; font-weight: 800; }
+.wod-block__head span,
+.wod-block__note { font-size: 0.875rem; line-height: 1.45; color: var(--theme-text-secondary); }
+.wod-week .wod-block__note { margin: 0.25rem 0.375rem 0; }
+
+.wod-line__open {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.3125rem 0.375rem;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--theme-text-primary);
+    font: 500 1rem/1.35 var(--font-body);
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.wod-line__open:hover { background: var(--wod-line-hover); }
+.wod-line__open span { display: block; font-size: 0.875rem; color: var(--theme-text-secondary); }
+
+.wod-line__open .wod-line__note { font-style: italic; }
+
+.wod-line--doubt {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0.25rem 0;
+    padding: 0.75rem;
+    border: 1px solid var(--wod-doubt-border);
+    border-radius: 12px;
+    background: var(--wod-doubt-bg);
+    overflow-wrap: anywhere;
+}
+
+.wod-line--doubt > span { font-size: 0.875rem; color: var(--wod-doubt-ink); }
+
+.wod-line__choices { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.wod-line__choices > * { flex: 1 1 130px; }
+.wod-line__choices .button { width: 100%; padding-inline: 0.625rem; }
+
+.wod-line-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    margin: 0.25rem 0;
+    padding: 0.75rem;
+    border: 1px solid var(--theme-accent-support);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--theme-accent-support) 8%, var(--wod-surface));
+}
+
+.wod-line--doubt .wod-line-editor { margin: 0; }
+.wod-line-editor label { display: flex; flex-direction: column; gap: 0.25rem; }
+.wod-line-editor__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.wod-line-editor__actions .button { flex: 1 1 90px; padding-inline: 0.5rem; }
+
+.wod-review__notes {
+    display: grid;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0 0.375rem;
+    list-style: none;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--theme-text-secondary);
+}
+
+.wod-review__notes strong { color: var(--theme-text-primary); }
+.wod-review__notes summary { min-height: 44px; padding-block: 0.625rem; cursor: pointer; }
+.wod-review__notes details p { max-width: 80ch; }
+
+.wod-week__bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem 1.5rem;
+    padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 16px 16px 0 0;
+    background: var(--wod-surface);
+}
+
+.wod-week__bar p { flex: 1 1 260px; font-size: 0.875rem; line-height: 1.45; color: var(--theme-text-secondary); }
+.wod-week__bar .button { min-width: 240px; }
+
+/* ---------- 3. Pronto ---------- */
+
+.wod-done {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    width: 100%;
+    max-width: 860px;
+}
+
+.wod-done__days {
+    margin: 0;
+    padding: 0.25rem 1.25rem;
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 16px;
+    background: var(--wod-surface);
+    list-style: none;
+}
+
+.wod-done__days li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1.25rem;
+    min-height: 68px;
+    padding: 0.75rem 0;
+}
+
+.wod-done__days li + li { border-top: 1px solid var(--theme-border-soft); }
+.wod-done__days strong { flex: 1 1 140px; }
+.wod-done__hours { flex: 1 1 110px; font-size: 0.9375rem; color: var(--theme-text-secondary); }
+.wod-done__status { flex: 1 1 150px; font-size: 0.875rem; font-weight: 700; }
+.wod-done__status--ok { color: var(--wod-ok-ink); }
+.wod-done__status--wait { color: var(--wod-wait-ink); }
+.wod-done__status--alert { color: var(--wod-alert-ink); }
+.wod-done__note { flex: 1 0 100%; font-size: 0.875rem; color: var(--theme-text-secondary); }
+
+.wod-done__actions,
+.wod-done__more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.wod-done__actions .wod-week__hint { flex: 1 1 240px; }
+#wod-week .wod-done__days .button { flex: 0 0 auto; width: auto; }
+#wod-week .wod-done__actions .button.secondary { min-height: 52px; }
+
+.wod-done__more { gap: 0 1.5rem; font-size: 0.9375rem; }
+.wod-done__more > a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+.wod-done__more summary { min-height: 44px; padding-block: 0.625rem; font-weight: 600; color: var(--wod-link); cursor: pointer; }
+.wod-done__more details[open] { flex: 1 0 100%; }
+.wod-done__more details form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; }
+.wod-done__more details label { display: flex; flex: 1 1 240px; flex-direction: column; gap: 0.25rem; }
+
+@media (max-width: 720px) {
+    /* A barra de ação já ocupa a base; o topo fixo e desfocado tomaria outro
+       pedaço da tela curta do celular durante a conferência. */
+    body:has(.smart-paste-shell) .topbar {
+        position: static;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    html:has(.wod-week__bar) { scroll-padding-top: 1rem; }
+    .wod-week__bar { margin-inline: -4px; }
+    .wod-week__bar > *,
+    .wod-week__bar .button,
+    .wod-done__actions > *,
+    .wod-done__actions .button { flex: 1 1 100%; width: 100%; min-width: 0; }
+    .wod-week__bar p { flex-basis: 100%; }
+    .wod-done__days { padding-inline: 1rem; }
+    .wod-done__days strong { flex-basis: 52%; }
+    .wod-done__hours { flex-basis: 30%; text-align: right; }
+    .wod-done__status { flex-basis: 40%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wod-week * { transition: none; scroll-behavior: auto; }
+}

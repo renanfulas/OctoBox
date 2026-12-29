@@ -15,6 +15,7 @@ PONTOS CRITICOS:
 """
 
 from django.urls import reverse
+from django.utils import timezone
 
 from shared_support.page_payloads import build_page_assets, build_page_hero, build_page_payload
 
@@ -118,7 +119,7 @@ def _build_approval_inbox_items(pending_workouts):
             {
                 'workout_id': workout.id,
                 'session_title': workout.session.title,
-                'session_label': workout.session.scheduled_at.strftime('%d/%m %H:%M'),
+                'session_label': timezone.localtime(workout.session.scheduled_at).strftime('%d/%m %H:%M'),
                 'coach_label': workout.session.coach.get_full_name() or workout.session.coach.username
                 if workout.session.coach
                 else 'Sem coach',
@@ -195,7 +196,9 @@ def build_workout_approval_board_context(
             current_role_slug=current_role.slug,
         ),
         'workout_corridor_tabs': build_workout_corridor_tabs(
-            current_key='approval',
+            # A fila de aprovação é acessada a partir do Calendário, não é
+            # uma terceira entrada primária do corredor.
+            current_key='planner',
             current_role_slug=current_role.slug,
         ),
         'pending_workouts': pending_workouts,

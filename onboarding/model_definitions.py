@@ -42,9 +42,11 @@ class IntakeStatus(models.TextChoices):
 
 class StudentIntake(TimeStampedModel):
     full_name = models.CharField(max_length=150, db_index=True)
-    phone = EncryptedCharField(max_length=255, db_index=True)
+    phone = EncryptedCharField(max_length=255, storage_max_length=2048)
     phone_lookup_index = models.CharField(max_length=128, db_index=True, blank=True, default='')
-    email = EncryptedCharField(max_length=255, blank=True, db_index=True)
+    # Randomized Fernet ciphertext has no plaintext equality/substring lookup;
+    # do not maintain a B-tree index that cannot serve the admin search contract.
+    email = EncryptedCharField(max_length=255, storage_max_length=2048, blank=True)
     source = models.CharField(
         max_length=16,
         choices=IntakeSource.choices,
@@ -63,9 +65,11 @@ class StudentIntake(TimeStampedModel):
         blank=True,
         related_name='intake_records',
     )
+    # on_delete=DO_NOTHING: ver control.services.delete_user_safely e o
+    # comentario completo em dashboard/models.py.
     assigned_to = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
+        on_delete=models.DO_NOTHING,
         null=True,
         blank=True,
         related_name='assigned_intakes',

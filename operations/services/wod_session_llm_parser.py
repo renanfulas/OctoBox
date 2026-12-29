@@ -8,7 +8,7 @@ POR QUE ELE EXISTE:
 
 O QUE ESTE ARQUIVO FAZ:
 1. recebe o texto normalizado extraído da seção === WOD NORMALIZADO ===.
-2. chama OpenAI (gpt-4o-mini) ou Anthropic (claude-haiku) com o dicionário de slugs.
+2. chama Anthropic (claude-haiku) ou OpenAI (gpt-4o-mini) com o dicionário de slugs.
 3. retorna structured_payload compatível com _hydrate_workout_from_payload().
 4. falha silenciosamente (retorna None) quando LLM não está configurado.
 
@@ -16,6 +16,9 @@ PONTOS CRÍTICOS:
 - timeout curto (10s): o coach espera o redirect, não pode bloquear.
 - slugs retornados são validados contra o dicionário antes de aceitar.
 - structured_payload None → view cai no Caminho B/C (raw text) sem erro.
+- ANTHROPIC_API_KEY tem prioridade sobre OPENAI_API_KEY (provedor escolhido no design). Não
+  inverter: OPENAI_API_KEY costuma estar setada em produção só por causa do RAG
+  (knowledge/embeddings.py), o que faria o Haiku nunca rodar.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ import logging
 import os
 
 import requests
+
+from shared_support.anthropic_headers import anthropic_workspace_headers
 
 logger = logging.getLogger(__name__)
 
@@ -105,19 +110,22 @@ def parse_session_text_to_payload(
 
     valid_slugs = {slug for slug, _ in slug_dictionary}
     slugs_line = ', '.join(sorted(valid_slugs))
-    user_message = (
-        f'Valid movement slugs:\n{slugs_line}\n\n'
-        f'Workout text to parse:\n{normalized_text}'
-    )
+    # Slugs entram no bloco de sistema (estatico entre chamadas) para aproveitar
+    # prompt caching — so o texto do treino (user_message) muda a cada paste.
+    slugs_block = f'Valid movement slugs:\n{slugs_line}'
+    user_message = f'Workout text to parse:\n{normalized_text}'
 
     openai_key = os.getenv('OPENAI_API_KEY', '').strip()
     anthropic_key = os.getenv('ANTHROPIC_API_KEY', '').strip()
 
+    # Anthropic (Haiku) tem prioridade: e o provedor escolhido no design (docs/plans/wod-smart-paste-corda.md).
+    # OPENAI_API_KEY costuma estar setada em producao por causa do RAG (knowledge/embeddings.py exige),
+    # entao nao pode ser o desempate — senao o Haiku nunca roda mesmo quando configurado.
     raw_text = None
-    if openai_key:
-        raw_text = _call_openai(system=_SYSTEM_PROMPT, user=user_message, api_key=openai_key)
-    elif anthropic_key:
-        raw_text = _call_anthropic(system=_SYSTEM_PROMPT, user=user_message, api_key=anthropic_key)
+    if anthropic_key:
+        raw_text = _call_anthropic(system=_SYSTEM_PROMPT, slugs_block=slugs_block, user=user_message, api_key=anthropic_key)
+    elif openai_key:
+        raw_text = _call_openai(system=f'{_SYSTEM_PROMPT}\n\n{slugs_block}', user=user_message, api_key=openai_key)
     else:
         logger.debug('wod_session_llm_parser: nenhuma chave LLM configurada.')
         return None
@@ -159,7 +167,9 @@ def _call_openai(*, system: str, user: str, api_key: str) -> str | None:
     return None
 
 
-def _call_anthropic(*, system: str, user: str, api_key: str) -> str | None:
+def _call_anthropic(*, system: str, slugs_block: str, user: str, api_key: str) -> str | None:
+    # system + slugs_block sao identicos em toda chamada (schema/regras fixos, dicionario
+    # estavel) — cache_control:ephemeral evita repagar esses tokens a cada paste.
     try:
         response = requests.post(
             _ANTHROPIC_MESSAGES_URL,
@@ -167,11 +177,15 @@ def _call_anthropic(*, system: str, user: str, api_key: str) -> str | None:
                 'x-api-key': api_key,
                 'anthropic-version': _ANTHROPIC_API_VERSION,
                 'Content-Type': 'application/json',
+                **anthropic_workspace_headers(),
             },
             json={
                 'model': _ANTHROPIC_MODEL,
                 'max_tokens': 1024,
-                'system': system,
+                'system': [
+                    {'type': 'text', 'text': system},
+                    {'type': 'text', 'text': slugs_block, 'cache_control': {'type': 'ephemeral'}},
+                ],
                 'messages': [{'role': 'user', 'content': user}],
             },
             timeout=_TIMEOUT_SECONDS,

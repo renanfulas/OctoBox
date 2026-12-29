@@ -19,7 +19,12 @@ from access.admin import admin_changelist_url, user_can_access_admin
 from shared_support.page_payloads import build_page_hero, build_page_reading_panel
 
 from .forms import AccessProfileCreateForm, AccessProfileUpdateForm
-from .roles import ROLE_DEFINITIONS, get_user_capabilities, get_user_role
+from .roles import (
+    NON_OPERATIONAL_ROLE_SLUGS,
+    OPERATIONAL_ROLE_DEFINITIONS,
+    get_user_capabilities,
+    get_user_role,
+)
 
 
 def build_access_profile_entries(*, request, forms_by_user_id=None):
@@ -30,7 +35,12 @@ def build_access_profile_entries(*, request, forms_by_user_id=None):
 
     queryset = user_model.objects.order_by('-is_active', 'username').prefetch_related('groups')
     if box is not None:
-        member_user_ids = Membership.objects.filter(box=box).values_list('user_id', flat=True)
+        # Sem o vínculo anexado pelo middleware, um DEV superusuário apareceria como Owner.
+        member_user_ids = (
+            Membership.objects.filter(box=box)
+            .exclude(role=Membership.Role.DEV)
+            .values_list('user_id', flat=True)
+        )
         queryset = queryset.filter(pk__in=member_user_ids)
     else:
         queryset = queryset.none()
@@ -38,6 +48,8 @@ def build_access_profile_entries(*, request, forms_by_user_id=None):
     profiles = []
     for user in queryset:
         role = get_user_role(user)
+        if role.slug in NON_OPERATIONAL_ROLE_SLUGS:
+            continue
         profile_form = (
             forms_by_user_id[user.id]
             if forms_by_user_id and user.id in forms_by_user_id
@@ -75,7 +87,7 @@ def build_access_user_full_name(user):
 def build_access_overview_context(view, *, context, profile_create_form=None, forms_by_user_id=None):
     current_role = get_user_role(view.request.user)
     role_capabilities = get_user_capabilities(view.request.user)
-    role_definitions = ROLE_DEFINITIONS
+    role_definitions = OPERATIONAL_ROLE_DEFINITIONS
     can_manage_access_profiles = view._can_manage_access_profiles()
     access_profiles_panel_open = (
         view.request.GET.get('manage_profiles') == '1' or bool(forms_by_user_id)

@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -29,20 +29,24 @@ from auditing.models import AuditEvent
 from catalog.forms import ClassScheduleRecurringForm, StudentQuickForm
 from communications.models import StudentIntake, WhatsAppContact, WhatsAppMessageLog
 from finance.models import Enrollment, EnrollmentStatus, MembershipPlan, Payment, PaymentMethod, PaymentStatus
-from operations.models import Attendance, ClassSession, SessionStatus
+from operations.models import Attendance, ClassSession, SessionStatus, WorkoutProgram
 from operations.session_snapshots import serialize_class_session
 from students.models import Student
+from operations.workout_program_catalog import ensure_default_workout_programs
 
 
+@override_settings(CPF_LOOKUP_INDEX_READY=True)
 class CatalogViewTests(TestCase):
     def setUp(self):
         cache.clear()
+        ensure_default_workout_programs()
         self.user = get_user_model().objects.create_superuser(
             username='catalog-owner',
             email='catalog-owner@example.com',
             password='senha-forte-123',
         )
         self.valid_cpf = '052.484.340-68'
+        self.crossfit_program = WorkoutProgram.objects.get(slug='crossfit')
         self.student = Student.objects.create(full_name='Bruna Costa', phone='5511988888888')
         self.plan = MembershipPlan.objects.create(name='Cross Prime', price='289.90')
         self.plan_plus = MembershipPlan.objects.create(name='Cross Black', price='349.90')
@@ -200,11 +204,44 @@ class CatalogViewTests(TestCase):
         self.assertContains(response, 'Calendário das próximas duas semanas')
         self.assertContains(response, 'Expandir mês')
         self.assertContains(response, 'Agenda de Hoje')
-        self.assertContains(response, 'Planejador recorrente')
+        self.assertContains(response, 'Planejar aulas recorrentes')
+        self.assertContains(response, 'Excluir grade inteira')
+        self.assertContains(response, 'data-class-grid-planner')
+        self.assertContains(response, 'data-year-digits="4"', count=2)
+        self.assertContains(response, 'id="id_start_date_picker"')
+        self.assertContains(response, 'id="id_end_date_picker"')
+        self.assertNotContains(response, 'Resetar aulas')
         self.assertContains(response, 'name="start_time"', html=False)
         self.assertContains(response, 'data-mask="time"', html=False)
         self.assertContains(response, 'name="anchor_date"', html=False)
         self.assertContains(response, 'data-year-digits="2"', html=False)
+
+    def test_class_grid_keeps_planner_errors_out_of_the_monthly_rotation(self):
+        self.client.force_login(self.user)
+        data = {
+            'title': 'Aula teste',
+            'workout_program': self.crossfit_program.pk,
+            'weekdays': ['0'],
+            'start_time': '07:00',
+            'sequence_count': 0,
+            'duration_minutes': 60,
+            'capacity': 18,
+            'start_date': '01062027',
+        }
+        for end, field, error in (
+            ('31/05/2027', 'end_date', 'igual ou posterior'),
+            ('30/09/2027', 'end_date', '120 dias'),
+            ('01/06/2027', 'weekdays', 'Nenhum dos dias marcados'),
+        ):
+            with self.subTest(end=end):
+                response = self.client.post(reverse('class-grid'), {**data, 'end_date': end})
+                self.assertEqual(response.status_code, 200)
+                page = response.context['class_grid_page']['data']
+                self.assertIn(error, str(page['schedule_form'].errors[field]))
+                self.assertFalse(page['rotation_form'].is_bound)
+                self.assertContains(response, 'id="class-grid-weekend-rotation" hidden')
+                self.assertContains(response, 'value="01/06/2027"')
+        self.assertFalse(ClassSession.objects.filter(title=data['title']).exists())
 
     def test_class_grid_can_create_recurring_schedule(self):
         self.client.force_login(self.user)
@@ -216,6 +253,7 @@ class CatalogViewTests(TestCase):
             reverse('class-grid'),
             data={
                 'title': 'WOD 07h',
+                'workout_program': self.crossfit_program.pk,
                 'coach': '',
                 'start_date': str(start_date),
                 'end_date': str(end_date),
@@ -246,6 +284,7 @@ class CatalogViewTests(TestCase):
             reverse('class-grid'),
             data={
                 'title': 'WOD Sequencia 07h',
+                'workout_program': self.crossfit_program.pk,
                 'coach': '',
                 'start_date': start_date.strftime('%d/%m/%y'),
                 'end_date': start_date.strftime('%d/%m/%y'),
@@ -302,6 +341,7 @@ class CatalogViewTests(TestCase):
             data={
                 'form_kind': 'planner',
                 'title': 'Rodizio Weekend',
+                'workout_program': self.crossfit_program.pk,
                 'coach': self.coach.id,
                 'start_date': '2026-04-01',
                 'end_date': '2026-04-30',
@@ -332,11 +372,49 @@ class CatalogViewTests(TestCase):
         )
         self.assertTrue(all(item.coach_id == self.coach.id for item in created_sessions))
 
+    def test_class_grid_weekend_rotation_error_stays_visible_in_the_rail(self):
+        """Achado do relatorio de simulacao de 30 dias: quando o rodizio de fim
+        de semana falha (ex.: data base sem ciclo escolhido), a resposta
+        precisa trazer o erro especifico dentro do rail (para o JS reabrir o
+        <dialog> do calendario mensal) — nao so o aviso generico do topo."""
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse('class-grid'),
+            data={
+                'form_kind': 'planner',
+                'title': 'Rodizio Weekend',
+                'workout_program': self.crossfit_program.pk,
+                'coach': self.coach.id,
+                'start_date': '2026-04-01',
+                'end_date': '2026-04-30',
+                'anchor_date': '2026-04-11',
+                'interval_days': '',
+                'weekdays': ['5', '6'],
+                'start_time': '09:00',
+                'sequence_count': 0,
+                'duration_minutes': 60,
+                'capacity': 18,
+                'status': 'scheduled',
+                'notes': '',
+                'skip_existing': 'on',
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Revise os campos destacados do planejador')
+        self.assertContains(response, 'Escolha o ciclo do rodizio quando informar uma data base.')
+        # O rail so herda "hidden" quando NAO ha erro — com erro, ele precisa
+        # continuar sem o atributo para o JS conseguir reabrir o dialog.
+        self.assertNotContains(response, 'id="class-grid-weekend-rotation" hidden')
+        self.assertFalse(response.context['class_grid_page']['data']['schedule_form'].is_bound)
+
     def test_class_schedule_form_normalizes_single_digit_hour(self):
         start_date = timezone.localdate() + timezone.timedelta(days=1)
         form = ClassScheduleRecurringForm(
             data={
                 'title': 'WOD 08h',
+                'workout_program': str(self.crossfit_program.pk),
                 'coach': '',
                 'start_date': start_date.strftime('%d/%m/%y'),
                 'end_date': start_date.strftime('%d/%m/%y'),
@@ -358,6 +436,7 @@ class CatalogViewTests(TestCase):
         form = ClassScheduleRecurringForm(
             data={
                 'title': 'WOD 08h',
+                'workout_program': str(self.crossfit_program.pk),
                 'coach': '',
                 'start_date': '110326',
                 'end_date': '180326',
@@ -380,6 +459,7 @@ class CatalogViewTests(TestCase):
         form = ClassScheduleRecurringForm(
             data={
                 'title': 'WOD 08h',
+                'workout_program': str(self.crossfit_program.pk),
                 'coach': '',
                 'start_date': '111726',
                 'end_date': '180326',
@@ -402,6 +482,7 @@ class CatalogViewTests(TestCase):
         form = ClassScheduleRecurringForm(
             data={
                 'title': 'WOD 08h',
+                'workout_program': str(self.crossfit_program.pk),
                 'coach': '',
                 'start_date': start_date.strftime('%d/%m/%y'),
                 'end_date': start_date.strftime('%d/%m/%y'),
@@ -467,6 +548,7 @@ class CatalogViewTests(TestCase):
             reverse('class-grid'),
             data={
                 'title': 'WOD Limite Diario Exato',
+                'workout_program': self.crossfit_program.pk,
                 'coach': '',
                 'start_date': start_date.strftime('%d/%m/%y'),
                 'end_date': start_date.strftime('%d/%m/%y'),
@@ -495,6 +577,7 @@ class CatalogViewTests(TestCase):
             reverse('class-grid'),
             data={
                 'title': 'WOD Limite Semanal Exato',
+                'workout_program': self.crossfit_program.pk,
                 'coach': '',
                 'start_date': start_date.strftime('%d/%m/%y'),
                 'end_date': end_date.strftime('%d/%m/%y'),
@@ -527,6 +610,7 @@ class CatalogViewTests(TestCase):
             reverse('class-grid'),
             data={
                 'title': 'WOD Limite Mensal Exato',
+                'workout_program': self.crossfit_program.pk,
                 'coach': '',
                 'start_date': start_date.strftime('%d/%m/%y'),
                 'end_date': end_date.strftime('%d/%m/%y'),
@@ -624,6 +708,7 @@ class CatalogViewTests(TestCase):
                 'session_id': session.id,
                 'return_query': '',
                 'title': 'WOD 19h',
+                'workout_program': self.crossfit_program.pk,
                 'coach': self.coach.id,
                 'start_time': '19:00',
                 'duration_minutes': 75,
@@ -652,7 +737,8 @@ class CatalogViewTests(TestCase):
         self.assertEqual(delete_response.status_code, 302)
         self.assertFalse(ClassSession.objects.filter(pk=secondary_session.id).exists())
         self.assertTrue(AuditEvent.objects.filter(action='class_session_quick_updated').exists())
-        self.assertTrue(AuditEvent.objects.filter(action='class_session_quick_deleted').exists())
+        deleted_event = AuditEvent.objects.get(action='class_session_quick_deleted')
+        self.assertEqual(deleted_event.target_label, str(ClassSession._meta.verbose_name))
 
     def test_class_grid_quick_edit_renders_start_time_without_seconds(self):
         self.client.force_login(self.user)
@@ -686,6 +772,7 @@ class CatalogViewTests(TestCase):
                 'session_id': session.id,
                 'return_query': '',
                 'title': 'Cross 06h',
+                'workout_program': self.crossfit_program.pk,
                 'coach': self.coach.id,
                 'start_time': '06:00',
                 'duration_minutes': 60,
@@ -717,6 +804,7 @@ class CatalogViewTests(TestCase):
                 'session_id': session.id,
                 'return_query': '',
                 'title': 'Mobility 08h',
+                'workout_program': session.workout_program_id,
                 'coach': self.coach.id,
                 'start_time': '08:00',
                 'duration_minutes': 60,
@@ -738,6 +826,7 @@ class CatalogViewTests(TestCase):
                 'session_id': session.id,
                 'return_query': '',
                 'title': 'Mobility 08h',
+                'workout_program': session.workout_program_id,
                 'coach': self.coach.id,
                 'start_time': '08:00',
                 'duration_minutes': 60,
@@ -770,6 +859,7 @@ class CatalogViewTests(TestCase):
                 'session_id': session.id,
                 'return_query': '',
                 'title': 'Engine 18h reforcada',
+                'workout_program': session.workout_program_id,
                 'coach': self.coach.id,
                 'start_time': '18:30',
                 'duration_minutes': 45,
@@ -794,6 +884,7 @@ class CatalogViewTests(TestCase):
                 'session_id': session.id,
                 'return_query': '',
                 'title': 'Engine 18h',
+                'workout_program': session.workout_program_id,
                 'coach': self.coach.id,
                 'start_time': '18:00',
                 'duration_minutes': 60,
@@ -853,6 +944,7 @@ class CatalogViewTests(TestCase):
                 'session_id': completed_session.id,
                 'return_query': '',
                 'title': 'Recovery 21h ajustada',
+                'workout_program': self.crossfit_program.pk,
                 'coach': self.coach.id,
                 'start_time': '21:00',
                 'duration_minutes': 60,
@@ -972,6 +1064,7 @@ class CatalogViewTests(TestCase):
                 'form_kind': 'planner',
                 'return_query': '',
                 'title': 'WOD limite',
+                'workout_program': self.crossfit_program.pk,
                 'coach': '',
                 'start_date': str(start_date),
                 'end_date': str(start_date),
@@ -1494,6 +1587,28 @@ class CatalogViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'application/pdf')
+
+    def test_student_directory_can_export_xlsx(self):
+        """Achado B5 do relatorio de simulacao de 30 dias: a rota devolvia
+        404 cru para xlsx (so csv e pdf estavam implementados)."""
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse('student-directory-export', args=['xlsx']))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response['Content-Type'],
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(BytesIO(response.content))
+        sheet = workbook.active
+        cell_values = [cell.value for row in sheet.iter_rows() for cell in row]
+        self.assertIn('Nome', cell_values)
+        self.assertIn('Bruna Costa', cell_values)
 
     def test_finance_communication_action_registers_whatsapp_log(self):
         self.client.force_login(self.user)

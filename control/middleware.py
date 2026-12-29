@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import logging
 
+from django.conf import settings
 from django.contrib.auth import REDIRECT_FIELD_NAME
 from django.db import connection
 from django.http import HttpResponseForbidden
 from django.shortcuts import redirect
 from django_tenants.utils import get_public_schema_name
+from shared_support.tenant_logging import tenant_log_ref
 
 logger = logging.getLogger('control.middleware')
 
@@ -44,6 +46,16 @@ OCTOBOX_MEMBERSHIP_REQUEST_ATTR = '_octobox_membership'
 # Paths que NUNCA devem entrar em tenant — ficam em public schema.
 # Qualquer URL que precisa funcionar antes de um Box existir vai aqui.
 PUBLIC_SCHEMA_PATHS = (
+    # Literal '/admin/' (nao settings.ADMIN_URL_PATH): safety net para o path
+    # default 404ar naturalmente quando o admin real esta em outro lugar
+    # (obscuridade de seguranca via DJANGO_ADMIN_URL_PATH). O path REAL do
+    # admin (settings.ADMIN_URL_PATH) NAO entra aqui — ver _is_admin_path().
+    # Torna-lo sempre-publico incondicionalmente (como uma correcao anterior
+    # tentou) quebra admin actions em modelos tenant-scoped (ex.: editar
+    # Payment): a requisicao nunca chega a resolver o Box do usuario, entao
+    # roda contra o schema errado ("relation nao existe"). O caminho certo
+    # para "superuser sem Box ainda" e o fallback em __call__ (box is None),
+    # nao um bypass cego de toda a subarvore do admin.
     '/admin/',
     '/signup/',
     '/financeiro/stripe/webhook/',
@@ -76,10 +88,21 @@ PUBLIC_SCHEMA_PATHS = (
     # Sem isso, TenantBySessionMiddleware redirecionaria alunos anonimos
     # para /login/ (staff) antes do StudentAuthMiddleware rodar.
     '/aluno/',
-    # PWA publica de workouts: rotas /renan/<slug> e /renan/<slug>/sw.js
+    # PWA publica de workouts (dono: public_workouts/ + student_app/views/
+    # public_workout_views.py): rotas /renan/<slug> e /renan/<slug>/sw.js
     # sao paginas estaticas-ish acessadas SEM login (PWA pessoal por aluno).
     # Sem isso, TenantBySessionMiddleware redireciona anonimo para /login/.
     '/renan/',
+    # Login e webhook do corredor de treinos (dono: student_identity/
+    # public_workout_login.py, Onda B1 do CORDA) — nao pertencem ao
+    # namespace de um personal especifico, por isso ficam fora de /renan/.
+    '/treinos/',
+    # Telas internas de operacao do corredor (fila de ativacao etc.,
+    # public_workouts/views.py) — login PROPRIO (staff_auth.py), sem
+    # Box/Membership: o corredor nao e' o produto multi-tenant do OctoBox,
+    # entao nao pode depender de TenantBySessionMiddleware resolver tenant
+    # nenhum pra essas duas contas (Renan, Giovanna) entrarem.
+    '/public-workouts/',
     '/static/',
     '/favicon.ico',
     '/__debug__/',            # django-debug-toolbar
@@ -158,14 +181,17 @@ class TenantBySessionMiddleware:
             from control.models import Membership
 
             has_membership = Membership.objects.filter(user=request.user).exists()
+            if request.user.is_superuser and self._is_admin_path(request.path):
+                # Superuser sem NENHUM Box/Membership ainda (primeiro acesso
+                # administrativo do ambiente, ex.: bootstrap inicial) —
+                # deixa entrar no admin hardened em public schema em vez de
+                # mandar pro seletor de box vazio (dead-end sem 403 nem erro
+                # explicito). Bug original corrigido no commit ad20277.
+                return self.get_response(request)
             if has_membership or request.user.is_superuser:
                 return redirect(f'/box/?{REDIRECT_FIELD_NAME}={request.path}')
 
-            logger.warning(
-                'TenantBySessionMiddleware: user=%s sem Box resolvido para path=%s',
-                request.user.pk,
-                request.path,
-            )
+            logger.warning('tenant_by_session_box_unresolved')
             return HttpResponseForbidden('Nenhum box associado a este usuário.')
 
         # Onda 1c: expõe o Membership do box ativo em request.user para
@@ -191,14 +217,55 @@ class TenantBySessionMiddleware:
     # ------------------------------------------------------------------
 
     def _is_public_path(self, path: str) -> bool:
-        if any(path.startswith(prefix) for prefix in PUBLIC_SCHEMA_PATHS):
+        # Toda entrada em PUBLIC_SCHEMA_PATHS termina em '/' -- sem o
+        # `path == prefix.rstrip('/')`, a versao sem barra final (ex.:
+        # '/treinos', que chega antes do APPEND_SLASH do Django decidir
+        # qualquer coisa) nunca batia no startswith e caia como privada,
+        # redirecionando pro login em vez de deixar o Django resolver o slash.
+        if any(
+            path.startswith(prefix) or path == prefix.rstrip('/')
+            for prefix in PUBLIC_SCHEMA_PATHS
+        ):
             return True
         return path in PUBLIC_SCHEMA_EXACT_PATHS
 
+    def _is_admin_path(self, path: str) -> bool:
+        """settings.ADMIN_URL_PATH e customizavel via DJANGO_ADMIN_URL_PATH
+        (obscuridade de seguranca em producao, ex.: 'painel-<hash>/'). Lido em
+        tempo de chamada (nao congelado em import time) — override_settings
+        em teste precisa refletir aqui.
+
+        Deliberadamente SEPARADO de _is_public_path: o admin so deve ignorar
+        a resolucao normal de tenant quando o usuario nao tem Box nenhum
+        ainda (ver __call__, ramo `box is None`) — nao sempre. Uma correcao
+        anterior (2026-08-27, commit ad20277) tratava a subarvore inteira do
+        admin como sempre-publica incondicionalmente, o que quebrava admin
+        actions em modelos tenant-scoped (ex.: editar Payment): a requisicao
+        nunca chegava a resolver o Box do usuario, rodava contra o schema
+        errado ("relation nao existe").
+        """
+        return path.startswith(f'/{settings.ADMIN_URL_PATH}')
+
     def _set_public(self, request) -> None:
-        """Reset explícito para public schema. Corrige herança de search_path (C1)."""
+        """Reset explícito para public schema. Corrige herança de search_path (C1).
+
+        NAO seta request.tenant = None. O template tag {% is_public_schema %}
+        de django_tenants (django_tenants/templatetags/tenant.py) testa
+        `not hasattr(context.request, 'tenant')` para decidir "sem tenant" —
+        setar o atributo COM valor None faz hasattr voltar True, e o tag
+        segue pra `context.request.tenant.schema_name`, estourando
+        AttributeError: 'NoneType' object has no attribute 'schema_name'.
+        Bug real em producao (2026-08-27): so foi exercitado quando o
+        fallback de bootstrap do superuser (__call__, ramo `box is None`)
+        passou a deixar a request continuar para o admin (antes, esse
+        caminho sempre redirecionava pra /box/ sem renderizar nenhum
+        template). access/access_overview_context.py:29 le via
+        getattr(request, 'tenant', None), que se comporta igual com o
+        atributo ausente ou None — nao ha regressao ao remover a atribuicao.
+        """
         connection.set_schema_to_public()
-        request.tenant = None
+        if hasattr(request, 'tenant'):
+            del request.tenant
 
     def _resolve_box(self, request) -> 'Box | None':
         """
@@ -229,8 +296,8 @@ class TenantBySessionMiddleware:
                 else:
                     # Box na session mas user não tem mais Membership → limpar session
                     logger.warning(
-                        'active_box_id=%s na session mas user=%s sem Membership — limpando.',
-                        active_box_id, request.user.pk,
+                        'active_box_membership_missing box_ref=%s action=session_cleared',
+                        tenant_log_ref(box),
                     )
                     del request.session['active_box_id']
             except Box.DoesNotExist:
@@ -249,7 +316,7 @@ class TenantBySessionMiddleware:
                 request.session['active_box_id'] = membership.box_id
                 request._resolved_membership = membership
                 return membership.box
-        except Exception:
-            logger.exception('Erro ao resolver Membership para user=%s', request.user.pk)
+        except Exception as exc:
+            logger.error('membership_resolution_failed error_type=%s', type(exc).__name__)
 
         return None

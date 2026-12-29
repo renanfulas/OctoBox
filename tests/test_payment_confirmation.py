@@ -1,10 +1,11 @@
 """
-ARQUIVO: testes da confirmacao ao aluno na baixa do pagamento (T5).
+ARQUIVO: testes do outbox de confirmacao financeira e do sender legado.
 
 POR QUE EXISTE:
-- Garante que a baixa do pagamento dispara a confirmacao (e-mail real + WhatsApp
-  como fundacao) sem nunca falhar o webhook, e que a segunda passagem do mesmo
-  evento (already_paid) nao reconfirma.
+- Garante que a baixa cria uma intenção durável por canal/destinatário na mesma
+  transação e que eventos repetidos não duplicam as intenções.
+- Garante que o webhook não executa rede e que o sender legado permanece
+  isolado dos eventos já cobertos pelo outbox.
 """
 
 from __future__ import annotations
@@ -16,13 +17,51 @@ import pytest
 from django.test import TestCase, override_settings
 from django_tenants.utils import schema_context
 
-from finance.models import PaymentStatus
+from finance.models import PaymentNotificationDelivery, PaymentNotificationDeliveryStatus, PaymentStatus
+from finance.notification_outbox import run_due_payment_notification_deliveries
 from finance.payment_notifications import notify_payment_confirmed
 from integrations.stripe.models import PaymentWebhookEvent
 from integrations.stripe.router import route_payment_webhook_event
+from student_identity.models import (
+    StudentIdentity,
+    StudentIdentityProvider,
+    StudentIdentityStatus,
+    StudentPushSubscription,
+)
 from tests.factories import PaymentFactory, StudentFactory
 
 TENANT_SCHEMA = 'box_test'
+
+
+def _get_or_create_push_identity(*, student, box_root_slug=TENANT_SCHEMA):
+    """Um aluno tem UMA StudentIdentity por box (o vinculo OAuth), mas pode
+    ter varias StudentPushSubscription (uma por dispositivo) apontando pra
+    essa MESMA identity — nunca uma StudentIdentity por dispositivo, isso
+    viola unique_student_identity_email_box_when_live (email+box unico)."""
+    return StudentIdentity.objects.get_or_create(
+        student_id=student.id,
+        box_root_slug=box_root_slug,
+        defaults={
+            'primary_box_root_slug': box_root_slug,
+            'provider': StudentIdentityProvider.GOOGLE,
+            'provider_subject': f'google-push-test-{student.id}',
+            'email': student.email or 'aluno@example.com',
+            'status': StudentIdentityStatus.ACTIVE,
+        },
+    )[0]
+
+
+def _create_push_subscription(*, student, box_root_slug=TENANT_SCHEMA, provider_subject='device'):
+    identity = _get_or_create_push_identity(student=student, box_root_slug=box_root_slug)
+    return StudentPushSubscription.objects.create(
+        identity=identity,
+        box_root_slug=box_root_slug,
+        endpoint=f'https://push.example/test-endpoint-{provider_subject}',
+        subscription={
+            'endpoint': f'https://push.example/test-endpoint-{provider_subject}',
+            'keys': {'p256dh': 'fake-p256dh', 'auth': 'fake-auth'},
+        },
+    )
 
 
 class PaymentConfirmationServiceTests(TestCase):
@@ -67,6 +106,42 @@ class PaymentConfirmationServiceTests(TestCase):
 
         self.assertEqual(result['whatsapp'], 'not_implemented')
 
+    @patch('signup.email_sender.send_html_email')
+    def test_push_skipped_without_subscription(self, _send_mock):
+        student = StudentFactory(email='aluno@example.com')
+        payment = PaymentFactory(student=student, status=PaymentStatus.PAID)
+
+        result = notify_payment_confirmed(payment)
+
+        self.assertEqual(result['push'], 'skipped')
+
+    @patch('student_identity.push_notifications.send_student_web_push_notification', return_value=True)
+    @patch('signup.email_sender.send_html_email')
+    def test_push_sent_to_each_active_subscription(self, _send_mock, push_mock):
+        student = StudentFactory(email='aluno@example.com')
+        payment = PaymentFactory(student=student, amount='149.90', status=PaymentStatus.PAID)
+        _create_push_subscription(student=student, provider_subject='device-1')
+        _create_push_subscription(student=student, provider_subject='device-2')
+
+        result = notify_payment_confirmed(payment)
+
+        self.assertEqual(result['push'], 'sent')
+        self.assertEqual(push_mock.call_count, 2)
+        self.assertEqual(push_mock.call_args.kwargs['title'], 'Pagamento confirmado')
+        self.assertIn('149,90', push_mock.call_args.kwargs['body'])
+
+    @patch('student_identity.push_notifications.send_student_web_push_notification', return_value=False)
+    @patch('signup.email_sender.send_html_email')
+    def test_push_error_is_isolated(self, _send_mock, _push_mock):
+        student = StudentFactory(email='aluno@example.com')
+        payment = PaymentFactory(student=student, status=PaymentStatus.PAID)
+        _create_push_subscription(student=student)
+
+        result = notify_payment_confirmed(payment)  # nao deve propagar
+
+        self.assertEqual(result['push'], 'error')
+        self.assertEqual(result['email'], 'sent')
+
 
 @pytest.mark.public_schema
 class PaymentConfirmationOnReconcileTests(TestCase):
@@ -102,19 +177,56 @@ class PaymentConfirmationOnReconcileTests(TestCase):
         )
 
     @patch('finance.payment_notifications.notify_payment_confirmed')
-    def test_reconcile_triggers_confirmation(self, notify_mock):
+    def test_reconcile_persists_one_delivery_per_channel_destination(self, legacy_dispatch_mock):
         pid, cents = self._make_tenant_payment()
 
         route_payment_webhook_event(self._event(event_id='evt_confirm', payment_id=pid, amount_cents=cents))
 
-        notify_mock.assert_called_once()
+        with schema_context(TENANT_SCHEMA):
+            deliveries = list(PaymentNotificationDelivery.objects.filter(payment_id=pid).order_by('channel'))
+        self.assertEqual(len(deliveries), 3)
+        self.assertEqual(
+            {delivery.channel: delivery.status for delivery in deliveries},
+            {
+                'email': PaymentNotificationDeliveryStatus.PENDING,
+                'push': PaymentNotificationDeliveryStatus.SKIPPED,
+                'whatsapp': PaymentNotificationDeliveryStatus.SKIPPED,
+            },
+        )
+        self.assertEqual(len({delivery.logical_event_key for delivery in deliveries}), 1)
+        legacy_dispatch_mock.assert_not_called()
 
     @patch('finance.payment_notifications.notify_payment_confirmed')
-    def test_already_paid_does_not_reconfirm(self, notify_mock):
+    def test_replay_does_not_duplicate_persisted_delivery_intents(self, legacy_dispatch_mock):
         pid, cents = self._make_tenant_payment()
 
         route_payment_webhook_event(self._event(event_id='evt_c1', payment_id=pid, amount_cents=cents))
-        notify_mock.reset_mock()
         route_payment_webhook_event(self._event(event_id='evt_c2', payment_id=pid, amount_cents=cents))
 
-        notify_mock.assert_not_called()
+        with schema_context(TENANT_SCHEMA):
+            self.assertEqual(PaymentNotificationDelivery.objects.filter(payment_id=pid).count(), 3)
+        legacy_dispatch_mock.assert_not_called()
+
+    @patch('finance.payment_notifications.notify_payment_confirmed')
+    def test_webhook_persists_intents_without_calling_legacy_network_dispatcher(self, legacy_dispatch_mock):
+        pid, cents = self._make_tenant_payment()
+        event = self._event(event_id='evt_slow_confirm', payment_id=pid, amount_cents=cents)
+
+        route_payment_webhook_event(event)
+        legacy_dispatch_mock.assert_not_called()
+        with schema_context(TENANT_SCHEMA):
+            self.assertTrue(PaymentNotificationDelivery.objects.filter(payment_id=pid).exists())
+
+    @patch('shared_support.background_jobs.run_in_background')
+    def test_on_commit_wakeup_uses_scanner_as_best_effort_fast_path(self, background_mock):
+        pid, cents = self._make_tenant_payment()
+
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            route_payment_webhook_event(self._event(
+                event_id='evt_outbox_wakeup',
+                payment_id=pid,
+                amount_cents=cents,
+            ))
+
+        self.assertEqual(len(callbacks), 1)
+        background_mock.assert_called_once_with(run_due_payment_notification_deliveries, limit=25)

@@ -51,15 +51,16 @@ sudo systemctl start octobox-backup.service      # forca uma execucao agora, nao
 cat /srv/octobox/shared/deploy-state/last_backup_remote_path   # tem que apontar pro R2, timestamp de agora
 ```
 
-**Configure o alerta de backup velho, não deixe implícito.** `check_octobox_runtime.sh`
-já verifica idade do último backup (§2 de [smoke.md](smoke.md)), mas só avisa
-alguém se `OCTOBOX_ALERT_WEBHOOK_URL` estiver definido:
+**Aviso de falha.** `octobox-backup`, `octobox-env-backup` e `octobox-runtime-check`
+têm `OnFailure=octobox-alert@%n.service`, que manda e-mail (no máximo um a cada 12h por
+serviço). O destino fica no `octobox.env`; vazio, ninguém é avisado:
 ```bash
-# no octobox.env
-OCTOBOX_ALERT_WEBHOOK_URL=<webhook do Slack/Discord/etc>
+OCTOBOX_ALERT_EMAIL=<e-mail de quem cuida do servidor>
 ```
-Sem isso, um timer que parou de rodar fica invisível até o dia em que alguém
-precisa restaurar e descobre que o "backup diário" não existe há meses.
+O deploy não instala unidades do systemd. Em servidor novo, copie
+`infra/hostgator-vps/systemd/octobox-alert@.service` e os três `.service` acima para
+`/etc/systemd/system/` e rode `systemctl daemon-reload`. `OCTOBOX_ALERT_WEBHOOK_URL`
+(Slack/Discord) continua opcional no `check_octobox_runtime.sh`.
 
 ## 2. Backup manual (sob demanda) — `backup_and_sync_postgres.sh`
 
@@ -70,8 +71,11 @@ dumpa, sobe pro R2 e aplica retenção (local + remoto).
 sudo bash /srv/octobox/app/scripts/linux/backup_and_sync_postgres.sh
 ```
 
-Saída esperada (no fim): `backup local`, `backup remoto` e `retencao`. O caminho do último
-backup fica em `/srv/octobox/shared/deploy-state/last_backup_path` e `last_backup_remote_path`.
+Saída esperada (no fim): `backup local`, `manifesto local`, `backup remoto`, `manifesto remoto`
+e `retencao`. Cada `octobox-*.dump` deve ter um `.manifest.json` irmão com SHA-256, origem,
+versão e instante do dump. O caminho do último dump fica em
+`/srv/octobox/shared/deploy-state/last_backup_path` e `last_backup_remote_path`; o manifest deve
+ser conferido ao copiar/restaurar.
 
 > Pré-requisitos que o script exige (falha cedo se faltar): rodar como root, `octobox.env`
 > presente, `OCTOBOX_BACKUP_REMOTE` definido, `rclone` instalado/configurado.
@@ -91,9 +95,14 @@ PGPASSWORD='<senha>' bash scripts/linux/backup_postgres.sh \
 ## Validar depois de CADA backup
 
 1. arquivo `octobox-*.dump` criado e **tamanho > 0**;
-2. timestamp coerente com agora;
-3. **cópia remota confirmada** (`last_backup_remote_path` aponta pro R2);
-4. `rclone lsf r2:octobox-backups/octoboxfit-production/ | tail` mostra o dump novo.
+2. arquivo `octobox-*.dump.manifest.json` criado e enviado junto;
+3. timestamp coerente com agora;
+4. **cópia remota confirmada** (`last_backup_remote_path` aponta pro R2);
+5. `rclone lsf "$OCTOBOX_BACKUP_REMOTE/$OCTOBOX_BACKUP_REMOTE_PREFIX/" | tail` (valores no
+   `octobox.env`) mostra dump e manifesto novos.
+
+O `octobox-runtime-check` falha se a última cópia **externa** passar de 36h (banco) ou 288h
+(segredos). Dumps criados pelo deploy ficam só no servidor e não contam.
 
 ## Failure checks — PARE e investigue se:
 

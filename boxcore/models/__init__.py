@@ -30,6 +30,9 @@ from .finance import (
     MembershipPlan,
     Payment,
     PaymentMethod,
+    PaymentNotificationDelivery,
+    PaymentNotificationDeliveryEvent,
+    PaymentNotificationDeliveryStatus,
     PaymentStatus,
 )
 from .onboarding import IntakeSource, IntakeStatus, StudentIntake
@@ -45,6 +48,7 @@ from .operations import (
     LeadImportProcessingMode,
     LeadImportSourceType,
     SessionStatus,
+    WorkoutProgram,
 )
 from .students import HealthIssueStatus, Student, StudentGender, StudentStatus
 
@@ -70,8 +74,12 @@ __all__ = [
     'MembershipPlan',
     'Payment',
     'PaymentMethod',
+    'PaymentNotificationDelivery',
+    'PaymentNotificationDeliveryEvent',
+    'PaymentNotificationDeliveryStatus',
     'PaymentStatus',
     'SessionStatus',
+    'WorkoutProgram',
     'Student',
     'StudentGender',
     'HealthIssueStatus',

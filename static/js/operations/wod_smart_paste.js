@@ -1,8 +1,12 @@
 /*
-ARQUIVO: comportamentos leves da superficie de Smart Paste semanal.
+ARQUIVO: comportamentos da semana de WOD (Colar, Conferir, Pronto).
 
 POR QUE ELE EXISTE:
-- endurece os campos de semana em dd/mm e oferece um atalho de calendario.
+- abre o editor na própria linha, leva o coach até a dúvida e evita envio duplo.
+
+PONTOS CRITICOS:
+- os dados e as regras ficam no servidor; aqui só há abertura, foco e espera.
+- o HTMX troca #wod-week inteiro: os eventos são delegados no documento.
 */
 
 (function () {
@@ -28,75 +32,8 @@ POR QUE ELE EXISTE:
 
     var pickerId = field.dataset.pickerTarget || '';
     var picker = pickerId ? document.getElementById(pickerId) : null;
-    var button = field.parentNode ? field.parentNode.querySelector('[data-smart-date-button]') : null;
     var displayId = field.dataset.displayTarget || '';
     var display = displayId ? document.getElementById(displayId) : null;
-
-    function openTransientPicker() {
-      if (!picker) return;
-
-      // showPicker() precisa ser chamado no elemento REAL (não em clone):
-      // clonar quebra o trusted-gesture context no Chrome/Edge.
-      // Estratégia: posicionar o picker real perto do botão (para o calendário
-      // abrir ali), remover hidden temporariamente, chamar showPicker(),
-      // e restaurar o estado depois.
-
-      var anchor = button || field;
-      var rect = anchor ? anchor.getBoundingClientRect() : null;
-
-      var hadHidden = picker.hasAttribute('hidden');
-      var savedCssText = picker.style.cssText || '';
-
-      // Âncora o picker perto do botão — o calendário nativo abre próximo ao input.
-      // Importante: limpar clip/clip-path da classe .smart-paste-native-picker,
-      // senão showPicker() falha (elemento percebido como "não renderizado").
-      picker.style.cssText = [
-        'position:fixed',
-        rect ? 'left:' + Math.round(rect.left) + 'px' : 'left:0',
-        rect ? 'top:' + Math.round(rect.bottom + 4) + 'px' : 'top:0',
-        'width:1px',
-        'height:1px',
-        'opacity:0',
-        'pointer-events:none',
-        'z-index:9999',
-        'clip:auto',
-        'clip-path:none',
-        'overflow:visible',
-        'white-space:normal',
-        'margin:0',
-        'padding:0',
-        'border:0'
-      ].join(';');
-
-      if (hadHidden) picker.removeAttribute('hidden');
-      picker.removeAttribute('aria-hidden');
-
-      // Força reflow síncrono — sem isso o primeiro clique abre no topo.
-      void picker.offsetHeight;
-
-      function restore() {
-        picker.style.cssText = savedCssText;
-        if (hadHidden) picker.setAttribute('hidden', '');
-        picker.setAttribute('aria-hidden', 'true');
-      }
-
-      picker.addEventListener('change', restore, { once: true });
-      picker.addEventListener('blur', function () {
-        window.setTimeout(restore, 50);
-      }, { once: true });
-
-      if (typeof picker.showPicker === 'function') {
-        try {
-          picker.showPicker();
-        } catch (e) {
-          picker.click();
-          picker.focus();
-        }
-      } else {
-        picker.click();
-        picker.focus();
-      }
-    }
 
     function formatDisplayValue(parts) {
       return includesYear
@@ -151,18 +88,18 @@ POR QUE ELE EXISTE:
 
     if (picker) {
       picker.addEventListener('change', syncFromPicker);
+      picker.addEventListener('keydown', function (event) {
+        if ((event.key !== 'Enter' && event.key !== ' ') || typeof picker.showPicker !== 'function') return;
+        try {
+          picker.showPicker();
+          event.preventDefault();
+        } catch (error) {
+          // Mantém a interação nativa quando o navegador não permite showPicker.
+        }
+      });
       if (!isHiddenField) {
         field.addEventListener('blur', syncPickerFromText);
       }
-    }
-
-    // Se o campo está num monday-wrap, o smart_paste_week_monday.js gerencia
-    // o botão — não bindamos aqui para evitar duplo disparo.
-    var isMondayWrap = button && button.closest('[data-smart-date-monday-wrap]');
-    if (button && picker && !isMondayWrap) {
-      button.addEventListener('click', function () {
-        openTransientPicker();
-      });
     }
 
     if (picker && picker.value) {
@@ -172,191 +109,233 @@ POR QUE ELE EXISTE:
     }
   }
 
-  function openReviewTarget(targetId) {
-    if (!targetId) return;
-    var reviewTarget = document.getElementById(String(targetId).replace(/^#/, ''));
-    if (!reviewTarget) return;
-    // If target lives inside a <dialog>, open the dialog first
-    var parentDialog = reviewTarget.closest('dialog');
-    if (parentDialog && !parentDialog.open) {
-      parentDialog.showModal();
+  // ---------- Colar ----------
+
+  function bindClipboard(form) {
+    var field = form.querySelector('[name="source_text"]');
+    var button = form.querySelector('[data-smart-paste-clipboard]');
+    var status = form.querySelector('[data-smart-paste-clipboard-status]');
+    if (!field || !button || !status) return;
+    var manualHint = 'Cole direto no campo: toque e segure e escolha Colar, ou use o atalho do teclado.';
+
+    function say(message) {
+      status.textContent = message;
+      status.hidden = false;
     }
-    var parentBlock = reviewTarget.closest('[data-dialog-block]');
-    if (parentBlock) {
-      var parentBody = parentBlock.closest('.smart-paste-day-dialog__body');
-      if (parentBody) {
-        setFocusedBlock(parentBody, parentBlock.dataset.blockFocusId || '');
+
+    button.addEventListener('click', async function () {
+      if (!navigator.clipboard || !navigator.clipboard.readText) {
+        field.focus();
+        say(manualHint);
+        return;
       }
-    }
-    if (reviewTarget.tagName === 'DETAILS') {
-      reviewTarget.open = true;
-    }
-    reviewTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    var focusField = reviewTarget.querySelector('input:not([type=hidden]), textarea, select');
-    if (focusField) {
-      window.setTimeout(function () { focusField.focus(); }, 180);
-    }
-  }
-
-  function setFocusedBlock(body, focusId) {
-    if (!body || !focusId) return;
-    body.dataset.dialogMode = 'focused';
-    body.dataset.focusedBlockId = focusId;
-    var activeBlock = null;
-    body.querySelectorAll('[data-dialog-block]').forEach(function (block) {
-      var isActive = block.dataset.blockFocusId === focusId;
-      if (isActive) activeBlock = block;
-      block.classList.toggle('is-active', isActive);
-      block.classList.toggle('is-hidden', !isActive);
-      var surface = block.querySelector('[data-action="focus-block"]');
-      var detail = block.querySelector('.smart-paste-block-detail');
-      if (surface) surface.setAttribute('aria-expanded', isActive ? 'true' : 'false');
-      if (detail) detail.hidden = !isActive;
-    });
-    if (activeBlock && typeof activeBlock.scrollIntoView === 'function') {
-      activeBlock.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }
-
-  function clearFocusedBlock(body) {
-    if (!body) return;
-    body.dataset.dialogMode = 'overview';
-    delete body.dataset.focusedBlockId;
-    body.querySelectorAll('[data-dialog-block]').forEach(function (block) {
-      block.classList.remove('is-active');
-      block.classList.remove('is-hidden');
-      var surface = block.querySelector('[data-action="focus-block"]');
-      var detail = block.querySelector('.smart-paste-block-detail');
-      if (surface) surface.setAttribute('aria-expanded', 'false');
-      if (detail) {
-        detail.hidden = true;
-        detail.querySelectorAll('details').forEach(function (disclosure) {
-          disclosure.open = false;
-        });
-      }
-    });
-    body.scrollTop = 0;
-  }
-
-  function bindReviewQueue(scope) {
-    if (!scope) return;
-    scope.querySelectorAll('[data-smart-paste-review-jump]').forEach(function (link) {
-      if (link.dataset.smartPasteReviewJumpBound === 'true') return;
-      link.dataset.smartPasteReviewJumpBound = 'true';
-      link.addEventListener('click', function (event) {
-        var href = link.getAttribute('href') || '';
-        if (!href.startsWith('#')) return;
-        event.preventDefault();
-        openReviewTarget(href);
-      });
-    });
-    var previewPanel = scope.matches('[data-smart-paste-preview-panel]') ? scope : scope.querySelector('[data-smart-paste-preview-panel]');
-    if (previewPanel) {
-      var autoOpenTarget = previewPanel.dataset.smartPasteAutoOpenTarget || '';
-      if (autoOpenTarget) {
-        openReviewTarget(autoOpenTarget);
-      }
-    }
-  }
-
-  function bindDayDialogs(scope) {
-    if (!scope) return;
-    scope.querySelectorAll('[data-action="open-day-dialog"]').forEach(function (btn) {
-      if (btn.dataset.dayDialogBound === 'true') return;
-      btn.dataset.dayDialogBound = 'true';
-      btn.addEventListener('click', function () {
-        var targetId = btn.dataset.target;
-        if (!targetId) return;
-        var dialog = document.getElementById(targetId);
-        if (dialog && typeof dialog.showModal === 'function') {
-          var body = dialog.querySelector('.smart-paste-day-dialog__body');
-          if (body) clearFocusedBlock(body);
-          dialog.showModal();
-        }
-      });
-    });
-    scope.querySelectorAll('[data-action="close-dialog"]').forEach(function (btn) {
-      if (btn.dataset.closeDialogBound === 'true') return;
-      btn.dataset.closeDialogBound = 'true';
-      btn.addEventListener('click', function () {
-        var dialog = btn.closest('dialog');
-        if (dialog) {
-          var body = dialog.querySelector('.smart-paste-day-dialog__body');
-          if (body) clearFocusedBlock(body);
-          dialog.close();
-        }
-      });
-    });
-    scope.querySelectorAll('[data-action="focus-block"]').forEach(function (btn) {
-      if (btn.dataset.focusBlockBound === 'true') return;
-      btn.dataset.focusBlockBound = 'true';
-      btn.addEventListener('click', function () {
-        var body = btn.closest('.smart-paste-day-dialog__body');
-        var focusId = btn.dataset.target || '';
-        setFocusedBlock(body, focusId);
-      });
-    });
-    scope.querySelectorAll('[data-action="unfocus-block"]').forEach(function (btn) {
-      if (btn.dataset.unfocusBlockBound === 'true') return;
-      btn.dataset.unfocusBlockBound = 'true';
-      btn.addEventListener('click', function () {
-        var body = btn.closest('.smart-paste-day-dialog__body');
-        clearFocusedBlock(body);
-      });
-    });
-    // Copy day text to clipboard for GPT
-    scope.querySelectorAll('[data-action="copy-gpt-text"]').forEach(function (btn) {
-      if (btn.dataset.copyGptBound === 'true') return;
-      btn.dataset.copyGptBound = 'true';
-      btn.addEventListener('click', function () {
-        var footer = btn.closest('footer');
-        if (!footer) return;
-        var source = footer.querySelector('[data-gpt-source]');
-        if (!source) return;
-        var text = source.value.trim();
-        var feedback = btn.dataset.feedback || 'Copiado!';
-        var original = btn.textContent;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(function () {
-            btn.textContent = feedback;
-            btn.disabled = true;
-            window.setTimeout(function () {
-              btn.textContent = original;
-              btn.disabled = false;
-            }, 2000);
-          });
+      var previousValue = field.value;
+      var start = field.selectionStart;
+      var end = field.selectionEnd;
+      button.disabled = true;
+      try {
+        var text = await navigator.clipboard.readText();
+        if (!text.trim()) {
+          say('Não há texto copiado. Copie o treino e tente de novo.');
+        } else if (field.value !== previousValue) {
+          say(manualHint);
         } else {
-          source.select();
-          document.execCommand('copy');
-          btn.textContent = feedback;
-          window.setTimeout(function () { btn.textContent = original; }, 2000);
+          field.focus();
+          field.setRangeText(text, start, end, 'end');
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          status.hidden = true;
         }
-      });
-    });
-    // Close dialog on backdrop click
-    scope.querySelectorAll('.smart-paste-day-dialog').forEach(function (dialog) {
-      if (dialog.dataset.backdropBound === 'true') return;
-      dialog.dataset.backdropBound = 'true';
-      dialog.addEventListener('click', function (e) {
-        if (e.target === dialog) {
-          var body = dialog.querySelector('.smart-paste-day-dialog__body');
-          if (body) clearFocusedBlock(body);
-          dialog.close();
-        }
-      });
+      } catch (_) {
+        field.focus();
+        say(manualHint);
+      } finally {
+        button.disabled = false;
+      }
     });
   }
 
-  function initializeScope(scope) {
-    if (!scope) return;
-    scope.querySelectorAll('[data-smart-date-input]').forEach(bindSmartDateField);
-    bindReviewQueue(scope);
-    bindDayDialogs(scope);
+  // ---------- Conferir ----------
+
+  var editedLine = '';
+
+  function markPending(form, pending) {
+    form.toggleAttribute('data-pending-edit', pending);
+    var send = root.querySelector('#wod-send-form button[type="submit"]');
+    if (!send) return;
+    var note = send.closest('.wod-week__bar').querySelector('p');
+    if (pending && !send.disabled) {
+      note.dataset.originalNote = note.textContent;
+      note.setAttribute('role', 'status');
+      note.textContent = 'Salve ou cancele a edição da linha antes de enviar.';
+      send.disabled = true;
+    } else if (!pending && note.hasAttribute('data-original-note')) {
+      note.textContent = note.dataset.originalNote;
+      note.removeAttribute('role');
+      delete note.dataset.originalNote;
+      send.disabled = false;
+    }
   }
 
-  initializeScope(root);
+  function pendingEditor() {
+    return root.querySelector('.wod-line-editor[data-pending-edit]');
+  }
 
-  document.body.addEventListener('htmx:afterSwap', function (event) {
-    initializeScope(event.target);
+  function closeEditor() {
+    var form = root.querySelector('.wod-line-editor');
+    if (!form) return;
+    var line = form.closest('[data-wod-line]');
+    markPending(form, false);
+    form.remove();
+    line.querySelectorAll('[data-wod-line-hidden]').forEach(function (item) {
+      item.hidden = false;
+      item.removeAttribute('data-wod-line-hidden');
+    });
+    return line;
+  }
+
+  function openEditor(line) {
+    closeEditor();
+    var form = document.getElementById('wod-line-editor').content.firstElementChild.cloneNode(true);
+    var position = line.dataset.wodLine.split('-');
+    ['day_index', 'block_index', 'movement_index'].forEach(function (name, index) {
+      form.querySelector('[name=' + name + ']').value = position[index];
+    });
+    var text = form.querySelector('[name=movement_label_raw]');
+    var exercise = form.querySelector('[name=movement_slug]');
+    text.value = line.dataset.text;
+    exercise.value = line.dataset.slug;
+    var chosenByCoach = false;
+    exercise.addEventListener('change', function () { chosenByCoach = true; });
+    // Trocar "lunges" por "burpees" sem tocar no exercício manteria o vídeo
+    // antigo: o servidor reconhece de novo pelo texto.
+    text.addEventListener('input', function () {
+      if (!chosenByCoach) exercise.value = text.value === line.dataset.text ? line.dataset.slug : '';
+    });
+    function updatePending() {
+      markPending(form, text.value !== line.dataset.text || exercise.value !== line.dataset.slug);
+    }
+    text.addEventListener('input', updatePending);
+    exercise.addEventListener('change', updatePending);
+    Array.from(line.children).forEach(function (item) {
+      if (item.hidden) return;
+      item.hidden = true;
+      item.setAttribute('data-wod-line-hidden', '');
+    });
+    line.appendChild(form);
+    if (window.htmx) window.htmx.process(form);
+    // Numa dúvida, o que falta é o exercício; nas outras linhas, o texto.
+    (line.dataset.slug ? text : exercise).focus({ preventScroll: true });
+    // Salvar e Cancelar precisam aparecer inteiros acima da barra de ação,
+    // que muda de altura conforme o aviso.
+    var bar = root.querySelector('.wod-week__bar');
+    if (bar) document.documentElement.style.scrollPaddingBottom = (bar.offsetHeight + 16) + 'px';
+    form.scrollIntoView({ block: 'nearest' });
+  }
+
+  function focusLine(line) {
+    var target = line && (line.querySelector('[data-wod-line-open]') || line);
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  document.addEventListener('click', function (event) {
+    if (!root.contains(event.target)) return;
+    var pending = pendingEditor();
+    if (pending && !pending.contains(event.target) && event.target.closest('a, button')) {
+      if (!window.confirm('Descartar a alteração que ainda não foi salva nesta linha?')) {
+        event.preventDefault();
+        pending.querySelector('[name=movement_label_raw]').focus();
+        return;
+      }
+      closeEditor();
+    }
+    var opener = event.target.closest('[data-wod-line-open]');
+    if (opener) {
+      openEditor(opener.closest('[data-wod-line]'));
+      return;
+    }
+    if (event.target.closest('[data-wod-line-cancel]')) {
+      focusLine(closeEditor());
+      return;
+    }
+    var firstDoubt = event.target.closest('[data-wod-first-doubt]');
+    var doubt = firstDoubt && document.querySelector(firstDoubt.getAttribute('href'));
+    if (doubt) {
+      event.preventDefault();
+      doubt.scrollIntoView({ block: 'center' });
+      doubt.focus({ preventScroll: true });
+    }
   });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && event.target.closest && event.target.closest('.wod-line-editor')) {
+      focusLine(closeEditor());
+    }
+  });
+
+  // ---------- Espera e troca de tela ----------
+
+  function busyButton(form) {
+    return form.querySelector('button[data-busy-label]');
+  }
+
+  function setBusy(form, busy) {
+    var button = busyButton(form);
+    if (!button) return;
+    if (!button.dataset.idleLabel) button.dataset.idleLabel = button.textContent;
+    button.disabled = busy;
+    button.textContent = busy ? button.dataset.busyLabel : button.dataset.idleLabel;
+  }
+
+  document.body.addEventListener('htmx:beforeRequest', function (event) {
+    var form = event.target;
+    if (!root.contains(form) || form.tagName !== 'FORM') return;
+    var pending = pendingEditor();
+    if (pending && pending !== form) {
+      event.preventDefault();
+      pending.querySelector('[name=movement_label_raw]').focus();
+      return;
+    }
+    var line = form.closest('[data-wod-line]');
+    editedLine = line ? line.dataset.wodLine : '';
+    if (form.matches('.smart-paste-form')) root.querySelector('#wod-composer-alert').textContent = '';
+    setBusy(form, true);
+  });
+
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    var form = event.target;
+    if (!form || form.tagName !== 'FORM' || !root.contains(form)) return;
+    var navigating = event.detail.xhr && event.detail.xhr.getResponseHeader('HX-Redirect');
+    if (!navigating) setBusy(form, false);
+    if (!event.detail.successful) {
+      var alertBox = form.matches('.smart-paste-form') && root.querySelector('#wod-composer-alert');
+      var message = 'Não consegui falar com o servidor. Nada foi perdido; tente de novo.';
+      if (alertBox) {
+        alertBox.innerHTML = '<p class="wod-week__alert" role="alert"></p>';
+        alertBox.firstChild.textContent = message;
+      } else {
+        window.alert(message);
+      }
+    }
+  });
+
+  document.body.addEventListener('htmx:afterSettle', function (event) {
+    if (!event.target.matches || !event.target.matches('#wod-week')) return;
+    var alertBox = root.querySelector('.wod-week__alert');
+    if (alertBox) {
+      alertBox.setAttribute('tabindex', '-1');
+      alertBox.scrollIntoView({ block: 'center' });
+      alertBox.focus({ preventScroll: true });
+    } else if (editedLine) {
+      focusLine(root.querySelector('[data-wod-line="' + editedLine + '"]'));
+    }
+    editedLine = '';
+  });
+
+  // Voltar do navegador pode restaurar a página com o botão ainda em espera.
+  window.addEventListener('pageshow', function () {
+    root.querySelectorAll('form').forEach(function (form) { setBusy(form, false); });
+  });
+
+  root.querySelectorAll('[data-smart-date-input]').forEach(bindSmartDateField);
+  root.querySelectorAll('form.smart-paste-form').forEach(bindClipboard);
 })();

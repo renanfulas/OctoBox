@@ -1,5 +1,6 @@
 [Unit]
 Description=OctoBOX env secrets encrypted backup and remote sync
+OnFailure=octobox-alert@%n.service
 After=network-online.target
 Wants=network-online.target
 
@@ -7,7 +8,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=OCTOBOX_APP_HOME=/srv/octobox
 EnvironmentFile=-/srv/octobox/shared/octobox.env
-ExecStart=/srv/octobox/app/scripts/linux/backup_env_secrets.sh
+ExecStart=/srv/octobox/current/scripts/linux/backup_env_secrets.sh
 User=root
 
 [Install]

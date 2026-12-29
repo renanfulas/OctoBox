@@ -7,7 +7,7 @@ POR QUE ELE EXISTE:
 """
 
 from access.admin import admin_changelist_url
-from access.roles import ROLE_COACH, ROLE_DEV, ROLE_MANAGER, ROLE_OWNER, ROLE_RECEPTION
+from access.roles import ROLE_DEV, ROLE_MANAGER, ROLE_OWNER
 from shared_support.page_payloads import build_page_hero
 
 from .shared import build_catalog_assets, build_catalog_page_payload
@@ -17,6 +17,7 @@ def _build_weekend_rotation_state(schedule_form):
     selected_weekdays = {str(value) for value in (schedule_form['weekdays'].value() or [])}
     return {
         'title': schedule_form['title'].value() or '',
+        'workout_program_id': str(schedule_form['workout_program'].value() or ''),
         'coach_id': str(schedule_form['coach'].value() or ''),
         'start_time': schedule_form['start_time'].value() or '',
         'duration_minutes': schedule_form['duration_minutes'].value() or '',
@@ -29,11 +30,15 @@ def _build_weekend_rotation_state(schedule_form):
     }
 
 
-def build_class_grid_page(*, base_context, snapshot, schedule_form, selected_session, session_edit_form, current_query_string):
+def build_class_grid_page(*, base_context, snapshot, schedule_form, rotation_form, selected_session, session_edit_form, current_query_string):
     role_slug = base_context['current_role'].slug
     can_manage_classes = role_slug in (ROLE_OWNER, ROLE_MANAGER)
     can_open_class_admin = role_slug in (ROLE_OWNER, ROLE_DEV)
-    planner_hero_action = [] if role_slug in (ROLE_COACH, ROLE_RECEPTION) else [{'label': 'Abrir planejamento', 'href': '#planner-board', 'kind': 'secondary'}]
+    planner_hero_action = []
+    scripts = ['js/core/forms.js', 'js/pages/class-grid/class-grid.js']
+    if can_manage_classes:
+        planner_hero_action.append({'label': 'Abrir planejamento', 'href': '#planner-board', 'kind': 'secondary'})
+        scripts.append('js/pages/class-grid/planner.js')
     hero = build_page_hero(
         eyebrow='Aulas',
         title='Sua grade, em leitura operacional.',
@@ -70,7 +75,8 @@ def build_class_grid_page(*, base_context, snapshot, schedule_form, selected_ses
             'selected_month_start': snapshot['selected_month_start'],
             'selected_month_end': snapshot['selected_month_end'],
             'schedule_form': schedule_form,
-            'weekend_rotation_state': _build_weekend_rotation_state(schedule_form),
+            'rotation_form': rotation_form,
+            'weekend_rotation_state': _build_weekend_rotation_state(rotation_form),
             'selected_session': selected_session,
             'session_edit_form': session_edit_form,
         },
@@ -93,7 +99,7 @@ def build_class_grid_page(*, base_context, snapshot, schedule_form, selected_ses
         },
         assets=build_catalog_assets(
             css=['css/catalog/class-grid.css'],
-            js=['js/core/forms.js', 'js/pages/class-grid/class-grid.js'],
+            js=scripts,
             include_catalog_shared=True,
         ),
     )

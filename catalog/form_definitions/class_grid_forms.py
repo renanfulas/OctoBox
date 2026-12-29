@@ -15,12 +15,13 @@ PONTOS CRITICOS:
 
 from django import forms
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.db.models import Q
 from django.utils import timezone
 
-from access.roles import ROLE_COACH, ROLE_MANAGER, ROLE_OWNER
-from operations.domain import build_class_grid_session_policy
-from operations.models import ClassSession, SessionStatus
+from control.models import Membership
+from operations.domain import build_class_grid_session_policy, iter_schedule_dates
+from operations.models import ClassSession, SessionStatus, WorkoutProgram
 from shared_support.form_inputs import (
     LenientDateField,
     LenientTimeField,
@@ -33,19 +34,35 @@ from shared_support.form_inputs import (
 
 WEEKDAY_CHOICES = (
     ('0', 'Segunda'),
-    ('1', 'Terca'),
+    ('1', 'Terça'),
     ('2', 'Quarta'),
     ('3', 'Quinta'),
     ('4', 'Sexta'),
-    ('5', 'Sabado'),
+    ('5', 'Sábado'),
     ('6', 'Domingo'),
 )
 
 
 def _get_class_coach_queryset():
+    """Usuarios elegiveis para o campo Coach da grade.
+
+    Achado B2/B3 do relatorio de simulacao de 30 dias: antes filtrava so por
+    Group (groups__name__in=...), mas Group/auth_user vivem no schema
+    `public` — sem filtro por box, qualquer usuario com o Group Coach em
+    QUALQUER box aparecia na lista de TODOS os boxes (vazamento entre
+    tenants). Alem disso o papel "de verdade" vem de Membership (e o que o
+    checkout/onboarding cria) — o Group podia nao existir ou estar
+    dessincronizado, escondendo coaches legitimos.
+    Filtra por Membership do box ATIVO (connection.schema_name) em vez de
+    Group. is_superuser continua elegivel em qualquer box de proposito
+    (suporte/DEV multi-box).
+    """
     user_model = get_user_model()
     return user_model.objects.filter(
-        Q(is_superuser=True) | Q(groups__name__in=(ROLE_COACH, ROLE_MANAGER, ROLE_OWNER)),
+        Q(is_superuser=True) | Q(
+            memberships__box__schema_name=connection.schema_name,
+            memberships__role__in=(Membership.Role.COACH, Membership.Role.MANAGER, Membership.Role.OWNER),
+        ),
         is_active=True,
     ).distinct().order_by('first_name', 'username')
 
@@ -57,7 +74,9 @@ class ClassGridFilterForm(forms.Form):
         widget=forms.TextInput(attrs={'type': 'month'}),
     )
     coach = forms.ModelChoiceField(
-        queryset=_get_class_coach_queryset(),
+        # Placeholder no import do modulo: a queryset real (escopada pelo box
+        # ativo) e montada em __init__, por instancia/request — nunca aqui.
+        queryset=get_user_model().objects.none(),
         required=False,
         label='Coach',
         empty_label='Todos os coaches',
@@ -70,6 +89,10 @@ class ClassGridFilterForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # A queryset do campo `coach` e escopada por box ativo (connection.schema_name
+        # no momento da chamada) — precisa ser recalculada por instancia/request, nao
+        # herdada do valor congelado no import do modulo (que seria sempre 'public').
+        self.fields['coach'].queryset = _get_class_coach_queryset()
         self.fields['reference_month'].initial = timezone.localdate().strftime('%Y-%m')
         apply_text_input_attrs(self.fields['reference_month'], maxlength=7)
 
@@ -84,61 +107,55 @@ class ClassGridFilterForm(forms.Form):
         return parsed_date.replace(day=1)
 
 
+class ScheduleDateField(LenientDateField):
+    """Exibe o ano completo e aceita também as datas curtas da grade anterior."""
+
+    def __init__(self, *, label):
+        message = 'Informe uma data válida no formato dd/mm/aaaa.'
+        super().__init__(
+            label=label,
+            input_formats=['%d/%m/%Y', '%Y-%m-%d'],
+            widget=forms.DateInput(format='%d/%m/%Y'),
+            error_messages={'required': f'Informe a {label.lower()}.', 'invalid': message, 'incomplete': message},
+        )
+        apply_date_input_attrs(self, placeholder='dd/mm/aaaa', maxlength=10, pattern=r'\d{2}/\d{2}/\d{4}')
+        self.widget.attrs.update({'data-date-invalid-message': message, 'data-date-incomplete-message': message})
+
+    def to_python(self, value):
+        if isinstance(value, str):
+            value = value.strip()
+            parts = value.split('/')
+            if len(parts) == 3 and len(parts[2]) == 2:
+                value = f'{parts[0]}/{parts[1]}/20{parts[2]}'
+            elif len(value) == 6 and value.isdigit():
+                value = f'{value[:4]}20{value[4:]}'
+        return super().to_python(value)
+
+    def prepare_value(self, value):
+        if isinstance(value, str):
+            try:
+                return self.to_python(value)
+            except forms.ValidationError:
+                pass  # Preserva a entrada inválida para correção.
+        return value
+
+
 class ClassScheduleRecurringForm(forms.ModelForm):
+    max_interval_days = 120
     ROTATION_INTERVAL_CHOICES = (
         (7, '7 dias'),
         (14, '14 dias'),
         (21, '21 dias'),
     )
 
-    start_date = LenientDateField(
-        label='Primeiro dia (dd/mm/aa)',
-        year_digits=2,
-        input_formats=['%d/%m/%y', '%d/%m/%Y', '%Y-%m-%d'],
-        error_messages={
-            'required': 'Informe o primeiro dia da recorrencia.',
-            'invalid': 'Use a data no formato dd/mm/aa. Ex.: 11/03/26.',
-            'incomplete': 'Use a data no formato dd/mm/aa. Ex.: 11/03/26.',
-        },
-        widget=forms.DateInput(
-            format='%d/%m/%y',
-            attrs={
-                'placeholder': '11/03/26',
-                'inputmode': 'numeric',
-                'autocomplete': 'off',
-                'maxlength': '8',
-                'pattern': '\\d{2}/\\d{2}/\\d{2}',
-                'data-mask': 'date',
-            },
-        ),
-    )
-    end_date = LenientDateField(
-        label='Data final (dd/mm/aa)',
-        year_digits=2,
-        input_formats=['%d/%m/%y', '%d/%m/%Y', '%Y-%m-%d'],
-        error_messages={
-            'required': 'Informe a data final da recorrencia.',
-            'invalid': 'Use a data no formato dd/mm/aa. Ex.: 08/04/26.',
-            'incomplete': 'Use a data no formato dd/mm/aa. Ex.: 08/04/26.',
-        },
-        widget=forms.DateInput(
-            format='%d/%m/%y',
-            attrs={
-                'placeholder': '08/04/26',
-                'inputmode': 'numeric',
-                'autocomplete': 'off',
-                'maxlength': '8',
-                'pattern': '\\d{2}/\\d{2}/\\d{2}',
-                'data-mask': 'date',
-            },
-        ),
-    )
+    start_date = ScheduleDateField(label='Data inicial')
+    end_date = ScheduleDateField(label='Data final')
     start_time = LenientTimeField(
-        label='Horario inicial da aula (24h)',
+        label='Início (24h)',
         input_formats=['%H:%M'],
         error_messages={
-            'required': 'Informe o horario inicial da aula.',
-            'invalid': 'Use o horario em 24h no formato HH:MM. Ex.: 07:00.',
+            'required': 'Informe o horário inicial da aula.',
+            'invalid': 'Informe um horário de 24 horas, como 07:00.',
         },
         widget=forms.TimeInput(
             format='%H:%M',
@@ -177,7 +194,7 @@ class ClassScheduleRecurringForm(forms.ModelForm):
     notes = forms.CharField(
         required=False,
         max_length=300,
-        widget=forms.Textarea(attrs={'rows': 3}),
+        widget=forms.Textarea(attrs={'rows': 2}),
     )
     interval_days = forms.TypedChoiceField(
         required=False,
@@ -190,27 +207,27 @@ class ClassScheduleRecurringForm(forms.ModelForm):
     coach = forms.ModelChoiceField(
         queryset=get_user_model().objects.none(),
         required=False,
-        label='Coach responsável pela aula',
+        label='Coach responsável',
         empty_label='Definir depois',
     )
     skip_existing = forms.BooleanField(
         required=False,
         initial=True,
-        label='Pular aulas que já existirem nesse mesmo horário',
+        label='Pular aulas já existentes no mesmo horário',
     )
     sequence_count = forms.TypedChoiceField(
-        label='Aulas em sequência',
-        choices=((0, '0'), (1, '+1'), (2, '+2'), (3, '+3'), (4, '+4'), (5, '+5')),
+        label='Aulas seguidas',
+        choices=[(0, '1 aula')] + [(extra, f'{extra + 1} aulas') for extra in range(1, 6)],
         coerce=int,
         initial=0,
         widget=forms.Select,
-        help_text='0 cria só o horário base. Ex.: 07:00 com +3 gera 07:00, 08:00, 09:00 e 10:00 quando a duração for 60 min.',
     )
 
     class Meta:
         model = ClassSession
         fields = [
             'title',
+            'workout_program',
             'coach',
             'start_date',
             'end_date',
@@ -222,16 +239,21 @@ class ClassScheduleRecurringForm(forms.ModelForm):
             'notes',
             'skip_existing',
         ]
-        widgets = {
-            'notes': forms.Textarea(attrs={'rows': 3}),
-        }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['workout_program'].queryset = WorkoutProgram.objects.filter(is_active=True)
+        self.fields['workout_program'].empty_label = 'Selecione'
+        self.fields['workout_program'].required = True
+        self.fields['workout_program'].label = 'Modalidade da aula'
+        self.fields['workout_program'].help_text = 'Escolha a trilha que receberá o SmartPaste.'
         self.fields['title'].label = 'Nome da aula'
-        self.fields['duration_minutes'].label = 'Duração em minutos'
-        self.fields['capacity'].label = 'Capacidade da turma'
-        self.fields['notes'].label = 'Observações operacionais'
+        self.fields['duration_minutes'].label = 'Duração (min)'
+        self.fields['capacity'].label = 'Vagas por aula'
+        self.fields['notes'].label = 'Observações (opcional)'
+        self.fields['weekdays'].widget.attrs['aria-describedby'] = 'planner-weekdays-error'
+        for name in ('start_date', 'end_date'):
+            self.fields[name].widget.attrs['aria-describedby'] = f'id_{name}_error'
         self.fields['coach'].queryset = _get_class_coach_queryset()
 
         apply_text_input_attrs(self.fields['title'], placeholder='Ex.: WOD 07h', maxlength=100)
@@ -243,17 +265,16 @@ class ClassScheduleRecurringForm(forms.ModelForm):
             placeholder='Ex.: aula de alta demanda; abrir check-in 15 min antes.',
             maxlength=300,
         )
-        apply_date_input_attrs(self.fields['start_date'], placeholder='11/03/26', maxlength=8, pattern=r'\d{2}/\d{2}/\d{2}')
-        apply_date_input_attrs(self.fields['end_date'], placeholder='08/04/26', maxlength=8, pattern=r'\d{2}/\d{2}/\d{2}')
         apply_date_input_attrs(self.fields['anchor_date'], placeholder='11/04/26', maxlength=8, pattern=r'\d{2}/\d{2}/\d{2}')
 
-        self.fields['start_date'].initial = timezone.localdate()
-        self.fields['end_date'].initial = timezone.localdate() + timezone.timedelta(days=27)
+        today = timezone.localdate()
+        self.fields['start_date'].initial = today
+        self.fields['end_date'].initial = today + timezone.timedelta(days=27)
         self.fields['anchor_date'].help_text = 'Use a primeira data que serve de âncora para sábado, domingo ou ambos.'
         self.fields['interval_days'].help_text = '7, 14 ou 21 dias para o rodízio de fim de semana.'
         self.fields['duration_minutes'].initial = 60
         self.fields['capacity'].initial = 20
-        self.fields['weekdays'].initial = [str(timezone.localdate().weekday())]
+        self.fields['weekdays'].initial = [str(today.weekday())]
         self.fields['sequence_count'].initial = 0
         self.fields['notes'].required = False
         self.instance.status = SessionStatus.SCHEDULED
@@ -262,10 +283,16 @@ class ClassScheduleRecurringForm(forms.ModelForm):
         weekdays = self.cleaned_data.get('weekdays') or []
         return [int(value) for value in weekdays]
 
+    def clean_workout_program(self):
+        program = self.cleaned_data.get('workout_program')
+        if program is None:
+            raise forms.ValidationError('Escolha a modalidade que receberá a programação semanal.')
+        return program
+
     def clean_duration_minutes(self):
         duration_minutes = self.cleaned_data.get('duration_minutes')
         if duration_minutes is not None and duration_minutes <= 0:
-            raise forms.ValidationError('A duracao precisa ser maior que zero.')
+            raise forms.ValidationError('A duração precisa ser maior que zero.')
         return duration_minutes
 
     def clean_capacity(self):
@@ -282,11 +309,15 @@ class ClassScheduleRecurringForm(forms.ModelForm):
         anchor_date = cleaned_data.get('anchor_date')
         interval_days = cleaned_data.get('interval_days')
 
-        if start_date and end_date and end_date < start_date:
-            self.add_error('end_date', 'A data final precisa ser igual ou posterior a data inicial.')
-
-        if start_date and end_date and (end_date - start_date).days > 120:
-            self.add_error('end_date', 'Para evitar excesso de agenda acidental, use um intervalo de até 120 dias por vez.')
+        if start_date and end_date:
+            if end_date < start_date:
+                self.add_error('end_date', 'A data final deve ser igual ou posterior à inicial.')
+            elif (end_date - start_date).days > self.max_interval_days:
+                self.add_error('end_date', f'Escolha uma data final até {self.max_interval_days} dias após o início.')
+            elif weekdays and not anchor_date and not iter_schedule_dates(
+                start_date=start_date, end_date=end_date, weekdays=tuple(weekdays),
+            ):
+                self.add_error('weekdays', 'Nenhum dos dias marcados cai nesse período. Ajuste as datas ou os dias.')
 
         if not weekdays:
             self.add_error('weekdays', 'Escolha pelo menos um dia da semana para gerar a agenda.')
@@ -323,6 +354,7 @@ class ClassSessionQuickEditForm(forms.ModelForm):
         model = ClassSession
         fields = [
             'title',
+            'workout_program',
             'coach',
             'start_time',
             'duration_minutes',
@@ -345,6 +377,11 @@ class ClassSessionQuickEditForm(forms.ModelForm):
             else None
         )
         self.fields['coach'].queryset = _get_class_coach_queryset()
+        self.fields['workout_program'].queryset = WorkoutProgram.objects.filter(is_active=True)
+        self.fields['workout_program'].empty_label = 'Selecione a modalidade'
+        self.fields['workout_program'].required = True
+        self.fields['workout_program'].label = 'Modalidade da aula'
+        self.fields['workout_program'].help_text = 'A modalidade controla qual SmartPaste pode ser distribuído para esta aula.'
         self.fields['title'].label = 'Nome da aula'
         self.fields['coach'].label = 'Coach responsável pela aula'
         self.fields['duration_minutes'].label = 'Duração em minutos'
@@ -370,6 +407,18 @@ class ClassSessionQuickEditForm(forms.ModelForm):
         cleaned_data = super().clean()
         start_time = cleaned_data.get('start_time')
         selected_status = cleaned_data.get('status')
+        selected_program = cleaned_data.get('workout_program')
+
+        if (
+            self.instance.pk
+            and selected_program is not None
+            and selected_program.pk != self.instance.workout_program_id
+            and hasattr(self.instance, 'workout')
+        ):
+            self.add_error(
+                'workout_program',
+                'Esta aula já tem WOD associado. Ajuste o WOD antes de trocar a modalidade.',
+            )
 
         if self.instance.pk:
             session_policy = build_class_grid_session_policy(
@@ -388,3 +437,9 @@ class ClassSessionQuickEditForm(forms.ModelForm):
                 timezone.get_current_timezone(),
             )
         return cleaned_data
+
+    def clean_workout_program(self):
+        program = self.cleaned_data.get('workout_program')
+        if program is None:
+            raise forms.ValidationError('Escolha a modalidade que receberá a programação semanal.')
+        return program

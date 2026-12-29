@@ -1,0 +1,13 @@
+[Unit]
+Description=OctoBOX Curva weekly owner report (agent reads analytics, emails decisions)
+After=network-online.target octobox-gunicorn.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/octobox/current
+EnvironmentFile=-/srv/octobox/current/.release.env
+EnvironmentFile=-/srv/octobox/shared/octobox.env
+ExecStart=/srv/octobox/current/venv/bin/python manage.py send_curva_owner_report
+User=octobox
+Group=octobox
+UMask=0077

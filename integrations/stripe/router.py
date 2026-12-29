@@ -21,6 +21,8 @@ import logging
 from datetime import datetime, timezone as dt_timezone
 
 from integrations.mesh import FAILURE_KIND_NON_RETRYABLE, FAILURE_KIND_RETRYABLE
+from control.tenant_write_fence import TenantWritesFrozen, tenant_write_guard
+from integrations.stripe.tenant_routing import tenant_schema_for_event
 
 from .models import PaymentWebhookEvent
 
@@ -34,8 +36,15 @@ def route_payment_webhook_event(event: PaymentWebhookEvent) -> None:
         return
 
     try:
-        handler(event)
+        schema_name = _tenant_schema_for_event(event)
+        if schema_name:
+            with tenant_write_guard(schema_name):
+                handler(event)
+        else:
+            handler(event)
         event.mark_processed()
+    except TenantWritesFrozen as exc:
+        event.defer_for_tenant_write_freeze(schema_name=exc.schema_name)
     except ValueError as exc:
         logger.error('route_payment_webhook_event: erro não reprocessável. event=%s err=%s', event.event_id, exc)
         event.register_failure(
@@ -152,25 +161,7 @@ def _handle_student_payment(event, session, metadata):
     # faz SELECT em public e estoura 'relation does not exist'. O box e resolvido
     # pela metadata gravada no checkout (em contexto de tenant) e validado abaixo.
     with schema_context(box_schema):
-        result = execute_reconcile_payment_use_case(command)
-        # Confirmacao ao aluno na baixa (T5): so na primeira reconciliacao, dentro
-        # do schema do box (dados do aluno). Nunca falha o webhook.
-        if getattr(result, 'reconciled', False):
-            _notify_student_payment_confirmed(result.payment_id, event)
-
-
-def _notify_student_payment_confirmed(payment_id, event) -> None:
-    from finance.models import Payment
-    from finance.payment_notifications import notify_payment_confirmed
-
-    try:
-        payment = Payment.objects.select_related('student').get(pk=payment_id)
-        notify_payment_confirmed(payment)
-    except Exception:
-        logger.exception(
-            '_notify_student_payment_confirmed: falha ao confirmar baixa. payment=%s event=%s',
-            payment_id, event.event_id,
-        )
+        execute_reconcile_payment_use_case(command)
 
 
 def _record_stripe_payment_ref(*, payment_intent_id, session_id, box_schema, payment_id) -> None:
@@ -221,16 +212,17 @@ def _resolve_box_schema(box_schema, event) -> str:
 
 
 def _handle_early_adopter_signup(event, session, metadata):
-    """Marca o PendingSignup como pago e dispara email de ativacao.
+    """Marca o PendingSignup como pago e despacha o email de ativacao.
 
-    Falhas no envio do email sao logadas, mas nao falham o webhook — o
-    operador pode reenviar manualmente pelo Django admin.
+    O envio roda em thread separada pelo mesmo motivo do pagamento de aluno
+    (ver _notify_student_payment_confirmed): e o MESMO endpoint de webhook, e
+    um provedor de email lento aqui atrasaria tambem a confirmacao de
+    pagamento de aluno que estiver atras deste evento na fila do gunicorn.
+    Falhas no envio sao logadas, mas nao falham o webhook — o operador pode
+    reenviar manualmente pelo Django admin.
     """
-    from signup.services import (
-        generate_magic_token,
-        mark_pending_signup_paid,
-        send_onboarding_email,
-    )
+    from shared_support.background_jobs import run_in_background
+    from signup.services import generate_magic_token, mark_pending_signup_paid
 
     pending_id = metadata.get('pending_signup_id')
     try:
@@ -252,10 +244,17 @@ def _handle_early_adopter_signup(event, session, metadata):
     site_url = _resolve_marketing_site_url()
     activation_url = f'{site_url}{activation_path}'
 
+    # `pending` ja esta carregado em memoria — a thread nao precisa tocar o banco.
+    run_in_background(_deliver_onboarding_email, pending, activation_url)
+
+
+def _deliver_onboarding_email(pending, activation_url) -> None:
+    from signup.services import send_onboarding_email
+
     sent = send_onboarding_email(pending, activation_url=activation_url)
     if not sent:
         logger.warning(
-            '_handle_early_adopter_signup: email nao enviado para pending=%s. '
+            '_deliver_onboarding_email: email nao enviado para pending=%s. '
             'Operador pode reenviar pelo Django admin.',
             pending.pk,
         )
@@ -594,6 +593,18 @@ def _lookup_payment_ref(payment_intent_id):
     from integrations.stripe.models import StripePaymentRef
 
     return StripePaymentRef.objects.filter(payment_intent_id=payment_intent_id).first()
+
+
+_TENANT_ROUTING_RESOLVERS = (
+    _resolve_box_schema,
+    _extract_billing_ids,
+    _resolve_box_for_billing,
+    _lookup_payment_ref,
+)
+
+
+def _tenant_schema_for_event(event: PaymentWebhookEvent) -> str:
+    return tenant_schema_for_event(event, *_TENANT_ROUTING_RESOLVERS)
 
 
 def _handle_charge_refunded(event: PaymentWebhookEvent) -> None:

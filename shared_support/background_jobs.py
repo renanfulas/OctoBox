@@ -96,9 +96,20 @@ def mark_job_failed(job_id: str, error_message: str):
     if not job_data:
         return
     job_data['status'] = JobStatus.FAILED
-    job_data['error_message'] = error_message
+    is_tenant_frozen = error_message in {
+        'tenant_write_frozen',
+        'Operação pausada durante recuperação; reenvie após liberação do box.',
+        'Operação pausada durante recuperação.',
+    }
+    error_code = 'tenant_write_frozen' if is_tenant_frozen else 'job_execution_failed'
+    job_data['error_code'] = error_code
+    job_data['error_message'] = (
+        'Operação pausada durante recuperação. Reenvie após liberação do box.'
+        if is_tenant_frozen
+        else 'A operação falhou por erro interno. Revise o arquivo e tente novamente.'
+    )
     job_data['updated_at'] = timezone.now().isoformat()
-    logger.error(f"Job {job_id} falhou: {error_message}")
+    logger.error('background_job_failed job=%s code=%s', job_id, error_code)
     _save_job(job_id, job_data)
 
 
@@ -143,26 +154,35 @@ def submit_background_job(job_fn: Callable, job_id: str, *args, **kwargs):
 
     def thread_worker():
         from django.db import connection as thread_connection
-        from django_tenants.utils import schema_context
+        from django_tenants.utils import get_public_schema_name, schema_context
+        from control.tenant_write_fence import TenantWritesFrozen, tenant_write_guard
 
         try:
-            if schema:
+            if schema and schema != get_public_schema_name():
                 with schema_context(schema):
-                    job_fn(job_id, *args, **kwargs)
-                    mark_job_completed(job_id)
+                    with tenant_write_guard(schema):
+                        job_fn(job_id, *args, **kwargs)
+                        mark_job_completed(job_id)
             else:
                 # Sem schema resolvido no request de origem (ex.: chamado de
                 # um path publico/management command) — roda como antes,
                 # sem forcar tenant que nao existe.
                 job_fn(job_id, *args, **kwargs)
                 mark_job_completed(job_id)
-        except Exception as e:
-            logger.exception(f"Erro nao tratado no job {job_id}")
+        except TenantWritesFrozen:
+            if schema and schema != get_public_schema_name():
+                with schema_context(schema):
+                    mark_job_failed(job_id, 'Operação pausada durante recuperação; reenvie após liberação do box.')
+            else:
+                mark_job_failed(job_id, 'Operação pausada durante recuperação.')
+            logger.info('background_job=%s skipped because tenant is frozen', job_id)
+        except Exception as exc:
+            logger.error('background_job_failed job=%s error_type=%s', job_id, type(exc).__name__)
             if schema:
                 with schema_context(schema):
-                    mark_job_failed(job_id, str(e))
+                    mark_job_failed(job_id, 'job_execution_failed')
             else:
-                mark_job_failed(job_id, str(e))
+                mark_job_failed(job_id, 'job_execution_failed')
         finally:
             # Em threads separadas, essencial fechar a conexao de banco manualmente
             # para evitar estourar o limite de conexoes do pool.
@@ -171,3 +191,58 @@ def submit_background_job(job_fn: Callable, job_id: str, *args, **kwargs):
     thread = threading.Thread(target=thread_worker, daemon=True)
     thread.start()
     return job_id
+
+
+# -----------------------------------------------------------------------------
+# Fire-and-forget sem acompanhamento (sem job_id/Redis)
+# -----------------------------------------------------------------------------
+
+def run_in_background(fn: Callable, *args, **kwargs) -> threading.Thread:
+    """
+    Executa fn em thread daemon, fora do ciclo request/response.
+
+    Uso: efeitos colaterais de I/O de rede (email, push, webhook de saida)
+    que NAO PODEM atrasar a resposta ao caller (ex.: o webhook da Stripe
+    espera 200 rapido) e cuja falha e best-effort — nao ha job_id/progresso
+    para acompanhar, so log em caso de erro.
+
+    Reaplica o schema/tenant da conexao de origem dentro da thread (mesma
+    tecnica de submit_background_job — threads tem conexao Django propria,
+    thread-local, entao nao herdam o search_path do request). Achado real
+    2026-08-28: a primeira versao desta funcao assumia que fn nunca tocava
+    o banco, mas o canal de push de notify_payment_confirmed (consulta
+    StudentPushSubscription + grava AuditEvent) quebrou exatamente essa
+    suposicao — sem isto, a query rodaria contra o schema default da
+    conexao nova da thread, nao o box do pagamento sendo confirmado.
+
+    Sem job_id/Redis (diferente de submit_background_job): mais leve, pra
+    fire-and-forget que nao precisa de acompanhamento de progresso.
+
+    Retorna a Thread (diferente de submit_background_job, que retorna
+    job_id) — em teste, da pra dar join() direto nela.
+    """
+    from django.db import connection
+    schema = getattr(connection, 'schema_name', None)
+
+    def _run():
+        from django.db import connection as thread_connection
+        from django_tenants.utils import get_public_schema_name, schema_context
+        from control.tenant_write_fence import TenantWritesFrozen, tenant_write_guard
+
+        try:
+            if schema and schema != get_public_schema_name():
+                with schema_context(schema):
+                    with tenant_write_guard(schema):
+                        fn(*args, **kwargs)
+            else:
+                fn(*args, **kwargs)
+        except TenantWritesFrozen:
+            logger.info('background operation skipped because tenant is frozen')
+        except Exception as exc:
+            logger.error('run_in_background_failed error_type=%s', type(exc).__name__)
+        finally:
+            thread_connection.close()
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    return thread

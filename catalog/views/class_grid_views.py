@@ -63,14 +63,20 @@ class ClassGridView(CatalogBaseView, FormView):
             selected_session_id = self.request.POST.get('session_id') or selected_session_id
         if not selected_session_id:
             return None
-        return ClassSession.objects.filter(pk=selected_session_id).select_related('coach').first()
+        return ClassSession.objects.filter(pk=selected_session_id).select_related('coach', 'workout_program').first()
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         base_context = self.get_base_context()
         context.update(base_context)
         snapshot = build_class_grid_snapshot(base_context['today'], params=kwargs.get('filter_params') or self._get_filter_params())
-        schedule_form = kwargs.get('form') or self.get_form()
+        # O rodízio mensal e o planejador usam os mesmos campos, mas apenas
+        # o formulário enviado deve recuperar valores e exibir erros.
+        submitted_form = kwargs.get('form')
+        is_rotation = submitted_form is not None and 'anchor_date' in submitted_form.data
+        unbound_form = self.form_class()
+        schedule_form = unbound_form if is_rotation else submitted_form or unbound_form
+        rotation_form = submitted_form if is_rotation else unbound_form
         selected_session = kwargs.get('selected_session') or self._get_selected_session()
         session_edit_form = kwargs.get('session_edit_form') or (ClassSessionQuickEditForm(instance=selected_session) if selected_session else None)
         current_query_string = self._get_return_query_string()
@@ -78,6 +84,7 @@ class ClassGridView(CatalogBaseView, FormView):
             base_context=base_context,
             snapshot=snapshot,
             schedule_form=schedule_form,
+            rotation_form=rotation_form,
             selected_session=selected_session,
             session_edit_form=session_edit_form,
             current_query_string=current_query_string,

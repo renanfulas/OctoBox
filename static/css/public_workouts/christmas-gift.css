@@ -1,0 +1,97 @@
+/* Campanha de Natal 2026 da Curva: pop-up do app e faixa de presente da pagina
+   de precos. Vermelho, ouro e neve sobre a noite da paleta Curva. */
+@font-face {
+  font-family: Manrope;
+  src: url('../../fonts/manrope/manrope-latin-variable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+}
+
+/* ---- ilustracao (o GIF do e-mail e' gravado a partir destas animacoes) ---- */
+.natal-art { display: block; width: 100%; height: auto; overflow: visible; }
+.natal-art :is(.na-bob, .na-drop, .na-hat, .na-hat-drop, .na-spark) { transform-box: fill-box; transform-origin: 50% 100%; }
+.natal-art .na-bob { animation: na-bob 2.4s ease-in-out infinite; }
+.natal-art .na-hat { transform-origin: 62% 95%; animation: na-hat 2.4s ease-in-out infinite; }
+.natal-art .na-flake { animation: na-fall 2.4s linear infinite; }
+.natal-art .na-spark { transform-origin: center; animation: na-twinkle 1.2s ease-in-out infinite; }
+@keyframes na-bob { 0%, 100% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-7px) scale(.992, 1.012); } }
+@keyframes na-hat { 0%, 100% { transform: rotate(0deg); } 30% { transform: rotate(-6deg); } 70% { transform: rotate(4deg); } }
+@keyframes na-fall { 0% { transform: translate(0, -8px); opacity: 0; } 25%, 70% { opacity: .9; } 100% { transform: translate(6px, 46px); opacity: 0; } }
+@keyframes na-twinkle { 0%, 100% { transform: scale(.35); opacity: .2; } 50% { transform: scale(1); opacity: 1; } }
+
+/* ---- pop-up ---- */
+.natal { width: min(410px, calc(100vw - 28px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; border: 0; background: transparent; color: #f3f6fb; font-family: Manrope, system-ui, sans-serif; overflow: visible; }
+.natal::backdrop { background: rgba(3, 6, 14, .8); backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); }
+.natal__card:focus { outline: none; }
+.natal__card {
+  position: relative; box-sizing: border-box; max-height: calc(100dvh - 24px); overflow-x: hidden; overflow-y: auto;
+  padding: 14px 24px 18px; text-align: center; border-radius: 30px; border: 1px solid rgba(255, 211, 110, .32);
+  background: radial-gradient(125% 62% at 50% 0%, #243357 0%, #121a2e 52%, #0a0e1a 100%);
+  box-shadow: 0 40px 90px rgba(0, 0, 0, .65), 0 0 0 6px rgba(255, 211, 110, .05), inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+.natal__scene { width: min(100%, 300px); margin: 0 auto 2px; }
+.natal .natal__eyebrow { margin: 0 0 8px; color: #ffd36e; font-size: 11px; font-weight: 800; letter-spacing: .26em; text-transform: uppercase; }
+.natal .natal__title { margin: 0 0 10px; color: #f8fafc; font-family: inherit; font-size: clamp(22px, 6.4vw, 27px); font-weight: 800; line-height: 1.12; letter-spacing: -.035em; text-wrap: balance; }
+.natal .natal__lead { margin: 0 0 18px; color: #c4d0e4; font-size: 14.5px; line-height: 1.6; text-wrap: pretty; }
+.natal .natal__lead strong { color: #fff; }
+.natal .natal__share {
+  display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 54px; border-radius: 16px;
+  background: linear-gradient(135deg, #3ce57a, #1fbf5b); color: #05230e; font-size: 16px; font-weight: 800; text-decoration: none;
+  box-shadow: 0 14px 30px rgba(37, 211, 102, .28), inset 0 1px 0 rgba(255, 255, 255, .45);
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.natal .natal__share:hover { transform: translateY(-2px); box-shadow: 0 18px 36px rgba(37, 211, 102, .38), inset 0 1px 0 rgba(255, 255, 255, .45); }
+.natal .natal__share svg { width: 22px; height: 22px; flex: none; }
+.natal .natal__later { margin: 6px auto 0; padding: 10px 16px; border: 0; background: none; color: #93a1ba; font: 600 13px/1.4 Manrope, system-ui, sans-serif; cursor: pointer; }
+.natal .natal__fine { margin: 0; color: #6f7d97; font-size: 11.5px; line-height: 1.5; }
+.natal .natal__close { position: absolute; top: 12px; right: 12px; z-index: 1; width: 36px; height: 36px; padding: 0; border: 1px solid rgba(255, 255, 255, .14); border-radius: 50%; background: rgba(10, 14, 26, .6); color: #c4d0e4; font: 400 22px/1 system-ui, sans-serif; cursor: pointer; }
+.natal :is(a, button):focus-visible { outline: 3px solid #00e5ff; outline-offset: 3px; }
+
+/* ---- pagina do link de presente ---- */
+.natal-page { display: flex; min-height: 100dvh; margin: 0; padding: 12px 0; box-sizing: border-box; background: #0a0e1a; }
+.natal-page .natal__card { max-height: none; }
+.natal .natal__go { width: 100%; min-height: 54px; margin: 0 0 14px; border: 0; border-radius: 16px; background: linear-gradient(135deg, #ffe08a, #f2b63c); color: #2b1a00; font: 800 16px/1.2 Manrope, system-ui, sans-serif; cursor: pointer; box-shadow: 0 14px 30px rgba(255, 196, 70, .25), inset 0 1px 0 rgba(255, 255, 255, .55); }
+.natal .natal__fine a { color: #93a1ba; }
+
+.natal[open] .natal__card { animation: natal-in .5s cubic-bezier(.2, .9, .3, 1.15) both; }
+.natal[open] .natal-art .na-drop { animation: natal-drop .8s .15s cubic-bezier(.3, 1.45, .5, 1) both; }
+.natal[open] .natal-art .na-hat-drop { animation: natal-hat-drop .7s .8s cubic-bezier(.3, 1.6, .5, 1) both; }
+.natal[open] :is(.natal__eyebrow, .natal__title, .natal__lead, .natal__share, .natal__later, .natal__fine) { animation: natal-rise .5s ease both; }
+.natal[open] .natal__eyebrow { animation-delay: .25s; }
+.natal[open] .natal__title { animation-delay: .32s; }
+.natal[open] .natal__lead { animation-delay: .4s; }
+.natal[open] .natal__share { animation-delay: .5s; }
+.natal[open] :is(.natal__later, .natal__fine) { animation-delay: .6s; }
+@keyframes natal-in { from { transform: translateY(26px) scale(.94); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes natal-drop { from { transform: translateY(-90px); opacity: 0; } 60% { opacity: 1; } to { transform: none; opacity: 1; } }
+@keyframes natal-hat-drop { from { transform: translate(-30px, -80px) rotate(-50deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes natal-rise { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+@media (max-height: 700px) {
+  .natal__scene { width: 210px; }
+  .natal .natal__lead { margin-bottom: 12px; }
+}
+
+/* ---- faixa de presente na pagina de precos ---- */
+.natal-banner {
+  display: grid; grid-template-columns: minmax(130px, 230px) 1fr; align-items: center; gap: 24px; margin: 0 0 44px; padding: 20px 28px 20px 14px;
+  border: 1px solid rgba(255, 211, 110, .4); border-radius: 24px;
+  background: radial-gradient(90% 160% at 0% 0%, #2b2036 0%, #141d33 48%, #0d1322 100%);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+.natal-banner p { margin: 0; }
+.natal-banner .natal-banner__eyebrow { color: #ffd36e; font-size: 11px; font-weight: 800; letter-spacing: .24em; text-transform: uppercase; }
+.curva-landing .natal-banner h3 { color: #f8fafc; margin: 6px 0 8px;font-size: clamp(22px, 3.4vw, 32px); line-height: 1.15; letter-spacing: -.035em; }
+.natal-banner .natal-banner__text { color: #c4d0e4; font-size: 14.5px; }
+.natal-banner--gone { display: block; padding: 18px 24px; }
+.curva-landing .curva-price-card.natal-gifted { border-color: #ffd36e; box-shadow: 0 0 0 1px rgba(255, 211, 110, .55), 0 24px 60px rgba(255, 211, 110, .12); }
+.natal-gifted .natal-gift-price { display: inline-block; align-self: flex-start; margin: 0 0 14px; padding: 7px 14px; border-radius: 999px; background: #fff0c2; color: #6f4500; font-size: 13.5px; font-weight: 800; }
+@media (max-width: 620px) {
+  .natal-banner { grid-template-columns: 1fr; gap: 4px; padding: 14px 18px 22px; text-align: center; }
+  .natal-banner .natal-art { max-width: 240px; margin: 0 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .natal, .natal *, .natal-art * { animation: none !important; transition: none !important; }
+}

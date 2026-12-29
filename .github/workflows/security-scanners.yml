@@ -12,10 +12,10 @@ jobs:
   security-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -35,12 +35,15 @@ jobs:
           bandit -r access api auditing boxcore catalog communications config
           dashboard finance guide integrations jobs model_support monitoring
           onboarding operations reporting scripts security shared_support
-          students -x ./.venv,./tests,./*migrations*,./**/tests,./**/test_*.py -ll
+          students public_workouts student_app student_identity -x ./.venv,./tests,./*migrations*,./**/tests,./**/test_*.py -ll
 
       - name: Run Pip-Audit (Dependency Scan)
         run: |
           if [ -f requirements.txt ]; then
-            pip-audit -r requirements.txt
+            # CVE-2026-137940 (Pillow/ImageMath div-by-INT32_MIN crash, GHSA-rr9w-vmjp-9cg9):
+            # sem versao corrigida publicada ainda (Pillow segue em 13.0.0 na PyPI em
+            # 2026-12-23). Remover este --ignore-vuln assim que uma release corrigida sair.
+            pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
           else
             echo "requirements.txt nao encontrado; pulando pip-audit."
           fi
