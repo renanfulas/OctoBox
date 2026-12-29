@@ -19,8 +19,8 @@ from communications.admin import (
 )
 from communications.models import StudentIntake, WhatsAppContact, WhatsAppMessageLog
 from communications.queries import get_unlinked_whatsapp_contacts
-from finance.admin import EnrollmentAdmin, PaymentAdmin
-from finance.models import Enrollment, Payment
+from finance.admin import EnrollmentAdmin, PartnerCheckInChargeAdmin, PaymentAdmin
+from finance.models import Enrollment, PartnerCheckInCharge, Payment
 from operations.admin import AttendanceAdmin
 from operations.models import Attendance
 from shared_support.crypto_fields import generate_blind_index
@@ -129,6 +129,11 @@ class EncryptedAdminSearchTests(SimpleTestCase):
     def test_related_admin_phone_searches_use_the_related_blind_index(self):
         cases = [
             (EnrollmentAdmin(Enrollment, admin.site), Enrollment, "student__phone_lookup_index"),
+            (
+                PartnerCheckInChargeAdmin(PartnerCheckInCharge, admin.site),
+                PartnerCheckInCharge,
+                "enrollment__student__phone_lookup_index",
+            ),
             (PaymentAdmin(Payment, admin.site), Payment, "student__phone_lookup_index"),
             (AttendanceAdmin(Attendance, admin.site), Attendance, "student__phone_lookup_index"),
             (WhatsAppMessageLogAdmin(WhatsAppMessageLog, admin.site), WhatsAppMessageLog, "contact__phone_lookup_index"),

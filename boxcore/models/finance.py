@@ -22,10 +22,13 @@ from finance.model_definitions import (
     FinanceFollowUpStatus,
     MembershipPlan,
     Payment,
+    PartnerCheckInCharge,
+    PartnerCheckInStatus,
     PaymentMethod,
     PaymentNotificationDelivery,
     PaymentNotificationDeliveryEvent,
     PaymentNotificationDeliveryStatus,
+    PaymentSource,
     PaymentStatus,
 )
 
@@ -39,9 +42,12 @@ __all__ = [
     'FinanceFollowUpStatus',
     'MembershipPlan',
     'Payment',
+    'PartnerCheckInCharge',
+    'PartnerCheckInStatus',
     'PaymentMethod',
     'PaymentNotificationDelivery',
     'PaymentNotificationDeliveryEvent',
     'PaymentNotificationDeliveryStatus',
+    'PaymentSource',
     'PaymentStatus',
 ]
