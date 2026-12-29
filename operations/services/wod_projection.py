@@ -8,7 +8,6 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 import hashlib
 import json
-import re
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -16,7 +15,6 @@ from django.utils import timezone
 
 from operations.models import ClassSession, ClassType, SessionStatus, WorkoutProgram
 from student_app.models import (
-    PlanBlockKind,
     DayPlan,
     PlanBlock,
     PlanMovement,
@@ -27,57 +25,24 @@ from student_app.models import (
     SessionWorkoutStatus,
     WeeklyWodPlan,
     WeeklyWodPlanStatus,
-    WorkoutLoadType,
 )
 from operations.workout_support import route_workout_submission
 from operations.services.wod_preview_contracts import lock_workout_policy_for_actor, projection_contract_fingerprint
-
-
-CLASS_TYPE_COMPATIBILITY = {
-    ClassType.CROSS: {
-        PlanBlockKind.WARMUP,
-        PlanBlockKind.STRENGTH,
-        PlanBlockKind.SKILL,
-        PlanBlockKind.METCON,
-        PlanBlockKind.COOLDOWN,
-        PlanBlockKind.MOBILITY,
-        PlanBlockKind.CUSTOM,
-    },
-    ClassType.MOBILITY: {
-        PlanBlockKind.WARMUP,
-        PlanBlockKind.COOLDOWN,
-        PlanBlockKind.MOBILITY,
-    },
-    ClassType.OLY: {
-        PlanBlockKind.WARMUP,
-        PlanBlockKind.SKILL,
-        PlanBlockKind.COOLDOWN,
-    },
-    ClassType.STRENGTH: {
-        PlanBlockKind.WARMUP,
-        PlanBlockKind.STRENGTH,
-        PlanBlockKind.SKILL,
-        PlanBlockKind.COOLDOWN,
-    },
-    ClassType.OPEN_GYM: {
-        PlanBlockKind.WARMUP,
-        PlanBlockKind.STRENGTH,
-        PlanBlockKind.SKILL,
-        PlanBlockKind.METCON,
-        PlanBlockKind.COOLDOWN,
-        PlanBlockKind.MOBILITY,
-        PlanBlockKind.CUSTOM,
-    },
-    ClassType.OTHER: {
-        PlanBlockKind.WARMUP,
-        PlanBlockKind.STRENGTH,
-        PlanBlockKind.SKILL,
-        PlanBlockKind.METCON,
-        PlanBlockKind.COOLDOWN,
-        PlanBlockKind.MOBILITY,
-        PlanBlockKind.CUSTOM,
-    },
-}
+from operations.services.wod_projection_blocks import (
+    _block_kind,
+    _block_movements,
+    _block_notes,
+    _block_title,
+    _block_value,
+    _compatible_kinds_for_session,
+    _movement_payload,
+    _normalize_plan_blocks,
+    _parse_reps,
+    _student_movement_label,
+    _summarize_load_projection,
+    CLASS_TYPE_COMPATIBILITY,
+)
+from operations.services.wod_weekly_revision import confirm_weekly_plan
 
 
 _WEEKDAY_TITLES = ('Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo')
@@ -115,75 +80,61 @@ def _extract_plan_days(weekly_plan):
             days[day.weekday] = day
         return days
     for day in weekly_plan.parsed_payload.get('days', []):
-        days[day['weekday']] = day
+        # Dia sem dia da semana não tem aula possível; a conferência mostra o texto.
+        if day.get('weekday') is not None:
+            days[day['weekday']] = day
     return days
 
 
-def _compatible_kinds_for(class_type):
-    return CLASS_TYPE_COMPATIBILITY.get(class_type or ClassType.OTHER, CLASS_TYPE_COMPATIBILITY[ClassType.OTHER])
-
-
-def _compatible_kinds_for_session(session):
-    program = getattr(session, 'workout_program', None)
-    if program and program.allowed_block_kinds:
-        return set(program.allowed_block_kinds)
-    return _compatible_kinds_for(session.class_type)
-
-
-def _normalize_plan_blocks(day_plan):
-    if isinstance(day_plan, dict):
-        return day_plan.get('blocks', [])
-    return list(day_plan.blocks.prefetch_related('movements').all())
-
-
-def _block_kind(block):
-    return block['kind'] if isinstance(block, dict) else block.kind
-
-
-def _block_title(block):
-    return block.get('title') if isinstance(block, dict) else block.title
-
-
-def _block_notes(block):
-    return block.get('notes') if isinstance(block, dict) else block.notes
-
-
-def _block_value(block, name, default=None):
-    return block.get(name, default) if isinstance(block, dict) else getattr(block, name, default)
-
-
-def _block_movements(block):
-    return block.get('movements', []) if isinstance(block, dict) else list(block.movements.all())
-
-
-def _movement_payload(movement):
-    if isinstance(movement, dict):
-        return movement
-    return {
-        'movement_slug': movement.movement_slug,
-        'movement_label_raw': movement.movement_label_raw,
-        'sets': movement.sets,
-        'reps_spec': movement.reps_spec,
-        'load_spec': movement.load_spec,
-        'notes': movement.notes,
-        'is_scaled_alternative': getattr(movement, 'is_scaled_alternative', False),
-    }
-
-
-def _summarize_load_projection(movement_payload):
-    load_spec = (movement_payload.get('load_spec') or '').strip()
-    if not load_spec:
-        return WorkoutLoadType.FREE, None, ''
-    percentage_match = re.fullmatch(r'(\d+(?:[.,]\d+)?)\s*%\s*(?:do\s*)?(?:RM)?', load_spec, flags=re.IGNORECASE)
-    if percentage_match:
-        return WorkoutLoadType.PERCENTAGE_OF_RM, Decimal(percentage_match.group(1).replace(',', '.')), ''
-    fixed_match = re.fullmatch(r'(\d+(?:[.,]\d+)?)\s*(?:kg)?', load_spec, flags=re.IGNORECASE)
-    if fixed_match:
-        return WorkoutLoadType.FIXED_KG, Decimal(fixed_match.group(1).replace(',', '.')), ''
-    try:
-        return WorkoutLoadType.FIXED_KG, Decimal(load_spec.replace(',', '.')), ''
-    except Exception:
-        return WorkoutLoadType.FREE, None, ''
+def project_day_blocks(*, day_plan, session):
+    """Projeta um dia do plano para uma aula, descartando blocos incompatíveis."""
+    allowed_kinds = _compatible_kinds_for_session(session)
+    projection_blocks = []
+    discarded_blocks = []
+    load_projection_notes = []
+    for block in _normalize_plan_blocks(day_plan):
+        kind = _block_kind(block)
+        if kind not in allowed_kinds:
+            discarded_blocks.append({
+                'kind': kind,
+                'title': _block_title(block) or kind,
+                'reason': f'Bloco incompatível com {session.class_type}.',
+            })
+            continue
+        movement_rows = []
+        for movement in _block_movements(block):
+            payload = _movement_payload(movement)
+            load_type, load_value, load_note = _summarize_load_projection(payload)
+            if load_note:
+                load_projection_notes.append(f"{payload.get('movement_label_raw')}: {load_note}")
+            movement_rows.append(
+                {
+                    'movement_slug': payload.get('movement_slug') or '',
+                    'movement_label_raw': _student_movement_label(payload),
+                    'sets': payload.get('sets'),
+                    'reps_spec': payload.get('reps_spec') or '',
+                    'load_spec': payload.get('load_spec') or '',
+                    'notes': payload.get('notes') or '',
+                    'is_scaled_alternative': bool(payload.get('is_scaled_alternative')),
+                    'projected_load_type': load_type,
+                    'projected_load_value': str(load_value) if load_value is not None else '',
+                }
+            )
+        projection_blocks.append(
+            {
+                'kind': kind,
+                'title': _block_title(block) or kind,
+                'notes': _block_notes(block) or '',
+                'timecap_min': _block_value(block, 'timecap_min'),
+                'rounds': _block_value(block, 'rounds'),
+                'interval_seconds': _block_value(block, 'interval_seconds'),
+                'score_type': _block_value(block, 'score_type') or '',
+                'format_spec': _block_value(block, 'format_spec') or '',
+                'movement_count': len(movement_rows),
+                'movements': movement_rows,
+            }
+        )
+    return projection_blocks, discarded_blocks, load_projection_notes
 
 
 def build_projection_preview(*, weekly_plan, target_week_start, class_types, exclude_completed=False):
@@ -280,55 +231,12 @@ def build_projection_preview(*, weekly_plan, target_week_start, class_types, exc
             )
             continue
 
-        allowed_kinds = _compatible_kinds_for_session(session)
-        projection_blocks = []
-        discarded_blocks = []
-        load_projection_notes = []
-        for block in _normalize_plan_blocks(day_plan):
-            kind = _block_kind(block)
-            if kind not in allowed_kinds:
-                discarded_blocks.append({
-                    'kind': kind,
-                    'title': _block_title(block) or kind,
-                    'reason': f'Bloco incompatível com {session.class_type}.',
-                })
-                totals['discarded_blocks'] += 1
-                type_summary[session.class_type]['discarded_blocks'] += 1
-                continue
-            movement_rows = []
-            for movement in _block_movements(block):
-                payload = _movement_payload(movement)
-                load_type, load_value, load_note = _summarize_load_projection(payload)
-                if load_note:
-                    load_projection_notes.append(f"{payload.get('movement_label_raw')}: {load_note}")
-                    totals['load_notes'] += 1
-                movement_rows.append(
-                    {
-                        'movement_slug': payload.get('movement_slug') or '',
-                        'movement_label_raw': payload.get('movement_label_raw') or '',
-                        'sets': payload.get('sets'),
-                        'reps_spec': payload.get('reps_spec') or '',
-                        'load_spec': payload.get('load_spec') or '',
-                        'notes': payload.get('notes') or '',
-                        'is_scaled_alternative': bool(payload.get('is_scaled_alternative')),
-                        'projected_load_type': load_type,
-                        'projected_load_value': str(load_value) if load_value is not None else '',
-                    }
-                )
-            projection_blocks.append(
-                {
-                    'kind': kind,
-                    'title': _block_title(block) or kind,
-                    'notes': _block_notes(block) or '',
-                    'timecap_min': _block_value(block, 'timecap_min'),
-                    'rounds': _block_value(block, 'rounds'),
-                    'interval_seconds': _block_value(block, 'interval_seconds'),
-                    'score_type': _block_value(block, 'score_type') or '',
-                    'format_spec': _block_value(block, 'format_spec') or '',
-                    'movement_count': len(movement_rows),
-                    'movements': movement_rows,
-                }
-            )
+        projection_blocks, discarded_blocks, load_projection_notes = project_day_blocks(
+            day_plan=day_plan, session=session,
+        )
+        totals['discarded_blocks'] += len(discarded_blocks)
+        type_summary[session.class_type]['discarded_blocks'] += len(discarded_blocks)
+        totals['load_notes'] += len(load_projection_notes)
 
         status = 'ready'
         reason = ''
@@ -369,14 +277,6 @@ def build_projection_preview(*, weekly_plan, target_week_start, class_types, exc
         'canceled_by_weekday': canceled_by_weekday,
         'collision_policy': 'skip_existing_workout',
     }
-
-
-def _parse_reps(reps_spec):
-    if not reps_spec:
-        return None
-    if re_match := re.match(r'^\d+$', reps_spec.strip()):
-        return int(re_match.group(0))
-    return None
 
 
 def _legacy_projection_request_fingerprint(*, weekly_plan, target_week_start, class_types, actor):
@@ -422,16 +322,80 @@ def _replay_projection_batch(*, batch, fingerprint, weekly_plan, target_week_sta
     return batch, preview
 
 
+def _structured_projection_payload(*, weekly_plan, blocks, version):
+    return {
+        'format_version': 'weekly_wod_projection_v1',
+        'source': 'weekly_smart_paste',
+        'weekly_plan_id': weekly_plan.id,
+        'week_start': weekly_plan.week_start.isoformat(),
+        # Permite saber depois se alguém editou o WOD direto na aula.
+        'delivered_version': version,
+        'blocks': blocks,
+    }
+
+
+def write_projected_blocks(*, workout, blocks):
+    valid_kinds = {choice[0] for choice in SessionWorkoutBlock._meta.get_field('kind').choices}
+    for block_index, block_entry in enumerate(blocks, start=1):
+        workout_block = SessionWorkoutBlock.objects.create(
+            workout=workout,
+            kind=block_entry['kind'] if block_entry['kind'] in valid_kinds else 'custom',
+            title=block_entry['title'],
+            notes=block_entry['notes'],
+            timecap_min=block_entry['timecap_min'],
+            rounds=block_entry['rounds'],
+            interval_seconds=block_entry['interval_seconds'],
+            score_type=block_entry['score_type'],
+            format_spec=block_entry['format_spec'],
+            sort_order=block_index,
+        )
+        for movement_index, movement_entry in enumerate(block_entry['movements'], start=1):
+            SessionWorkoutMovement.objects.create(
+                block=workout_block,
+                movement_slug=movement_entry['movement_slug'] or 'custom',
+                movement_label=movement_entry['movement_label_raw'] or 'Movimento',
+                sets=movement_entry['sets'],
+                reps=_parse_reps(movement_entry['reps_spec']),
+                reps_spec=movement_entry['reps_spec'],
+                load_type=movement_entry['projected_load_type'],
+                load_value=Decimal(movement_entry['projected_load_value']) if movement_entry['projected_load_value'] else None,
+                load_spec=movement_entry['load_spec'],
+                is_scaled_alternative=movement_entry['is_scaled_alternative'],
+                notes=movement_entry['notes'],
+                sort_order=movement_index,
+            )
+
+
+def create_projected_workout(*, weekly_plan, session, batch, actor, blocks):
+    workout = SessionWorkout.objects.create(
+        session=session,
+        replication_batch=batch,
+        title=_session_workout_title(weekly_plan=weekly_plan, session=session),
+        coach_notes='',
+        status=SessionWorkoutStatus.DRAFT,
+        created_by=actor,
+        version=1,
+        structured_payload=_structured_projection_payload(weekly_plan=weekly_plan, blocks=blocks, version=1),
+    )
+    write_projected_blocks(workout=workout, blocks=blocks)
+    return workout
+
+
 @transaction.atomic
 def project_plan_to_sessions(*, weekly_plan, target_week_start, class_types, actor, idempotency_key=None,
-                             expected_preview_fingerprint=None, exclude_completed=False):
+                             expected_preview_fingerprint=None, exclude_completed=False, confirm_draft=False):
     # Serialize concurrent distribution attempts for the same scheduled classes.
     # Replays with the same request key return the original batch; independent
     # requests rebuild the preview under lock and skip the committed collision.
     range_start, range_end = _week_range(target_week_start)
     lock_workout_policy_for_actor(actor)
     weekly_plan = WeeklyWodPlan.objects.select_for_update().get(pk=weekly_plan.pk)
-    if expected_preview_fingerprint and (weekly_plan.status != WeeklyWodPlanStatus.CONFIRMED or weekly_plan.created_by_id != actor.pk):
+    allowed_statuses = {WeeklyWodPlanStatus.CONFIRMED}
+    if confirm_draft:
+        # A conferência envia o rascunho em um gesto só: confirma e distribui na
+        # mesma transação, presa à prévia assinada que o coach viu.
+        allowed_statuses.add(WeeklyWodPlanStatus.DRAFT)
+    if expected_preview_fingerprint and (weekly_plan.status not in allowed_statuses or weekly_plan.created_by_id != actor.pk):
         raise ValidationError('O plano semanal não está confirmado para este autor.')
     if weekly_plan.workout_program_id:
         list(WorkoutProgram.objects.select_for_update().filter(pk=weekly_plan.workout_program_id).values_list('id', flat=True))
@@ -531,50 +495,10 @@ def project_plan_to_sessions(*, weekly_plan, target_week_start, class_types, act
         if entry['status'] != 'ready':
             continue
         session = sessions_by_id[entry['session_id']]
-        workout = SessionWorkout.objects.create(
-            session=session,
-            replication_batch=batch,
-            title=_session_workout_title(weekly_plan=weekly_plan, session=session),
-            coach_notes='',
-            status=SessionWorkoutStatus.DRAFT,
-            created_by=actor,
-            version=1,
-            structured_payload={
-                'format_version': 'weekly_wod_projection_v1',
-                'source': 'weekly_smart_paste',
-                'weekly_plan_id': weekly_plan.id,
-                'week_start': weekly_plan.week_start.isoformat(),
-                'blocks': entry['projection_blocks'],
-            },
+        workout = create_projected_workout(
+            weekly_plan=weekly_plan, session=session, batch=batch,
+            actor=actor, blocks=entry['projection_blocks'],
         )
-        for block_index, block_entry in enumerate(entry['projection_blocks'], start=1):
-            workout_block = SessionWorkoutBlock.objects.create(
-                workout=workout,
-                kind=block_entry['kind'] if block_entry['kind'] in {choice[0] for choice in SessionWorkoutBlock._meta.get_field('kind').choices} else 'custom',
-                title=block_entry['title'],
-                notes=block_entry['notes'],
-                timecap_min=block_entry['timecap_min'],
-                rounds=block_entry['rounds'],
-                interval_seconds=block_entry['interval_seconds'],
-                score_type=block_entry['score_type'],
-                format_spec=block_entry['format_spec'],
-                sort_order=block_index,
-            )
-            for movement_index, movement_entry in enumerate(block_entry['movements'], start=1):
-                payload = {
-                    'movement_slug': movement_entry['movement_slug'] or 'custom',
-                    'movement_label': movement_entry['movement_label_raw'] or 'Movimento',
-                    'sets': movement_entry['sets'],
-                    'reps': _parse_reps(movement_entry['reps_spec']),
-                    'reps_spec': movement_entry['reps_spec'],
-                    'load_type': movement_entry['projected_load_type'],
-                    'load_value': Decimal(movement_entry['projected_load_value']) if movement_entry['projected_load_value'] else None,
-                    'load_spec': movement_entry['load_spec'],
-                    'is_scaled_alternative': movement_entry['is_scaled_alternative'],
-                    'notes': movement_entry['notes'],
-                    'sort_order': movement_index,
-                }
-                SessionWorkoutMovement.objects.create(block=workout_block, **payload)
         # Smart Paste never bypasses the box approval policy. Coach-created
         # WODs enter the approval queue; trusted-author policies may publish
         # directly only when the normal submission router permits it.
@@ -586,9 +510,18 @@ def project_plan_to_sessions(*, weekly_plan, target_week_start, class_types, act
         created_count += 1
     batch.sessions_created = created_count
     batch.save(update_fields=['sessions_created', 'updated_at'])
+    if confirm_draft:
+        confirm_weekly_plan(weekly_plan)
     preview['totals']['sessions_pending_approval'] = pending_approval_count
     preview['totals']['sessions_published'] = published_count
     return batch, preview
 
 
-__all__ = ['CLASS_TYPE_COMPATIBILITY', 'build_projection_preview', 'project_plan_to_sessions']
+__all__ = [
+    'CLASS_TYPE_COMPATIBILITY',
+    'build_projection_preview',
+    'create_projected_workout',
+    'project_day_blocks',
+    'project_plan_to_sessions',
+    'write_projected_blocks',
+]

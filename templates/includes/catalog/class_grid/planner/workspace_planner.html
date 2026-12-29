@@ -1,23 +1,19 @@
-<!--
-ARQUIVO: workspace_planner.html
-POR QUE ELE EXISTE:
-- Exibe o painel do planejador recorrente da grade de aulas.
-O QUE ESTE ARQUIVO FAZ:
-- Renderiza o formulário de planejamento recorrente, incluindo campos, dias, notas e ações.
-PONTOS CRITICOS:
-- Depende de page.capabilities.can_manage_classes e page.data.schedule_form.
-- Inclui subcomponentes para introdução, campos, dias e ações.
--->
+{% comment %}O planejador e a exclusão da grade têm envios independentes.{% endcomment %}
 {% if page.capabilities.can_manage_classes %}
-<section class="table-card class-grid-planner-panel class-grid-workspace-panel" id="planner-board" data-panel="class-grid-planner">
-    {% include "includes/ui/class_grid/class_grid_panel_head.html" with eyebrow="Planejador recorrente" title="Monte a grade sem depender do admin toda hora" summary="Defina nome, coach, horário, período e dias da semana. O sistema gera a recorrência e evita duplicidade." pill_label="Planejamento rápido" pill_class="info" %}
-    <form method="post" class="form-stack-lg section-gap-top-xs" novalidate data-class-grid-planner data-action="submit-class-grid-planner">
+<section class="table-card class-grid-planner-panel class-grid-workspace-panel" id="planner-board" data-panel="class-grid-planner" aria-labelledby="planner-title">
+    <h2 id="planner-title">Planejar aulas recorrentes</h2>
+    {% with form=page.data.schedule_form %}
+    <form method="post" class="class-planner" data-class-grid-planner data-action="submit-class-grid-planner" data-max-interval="{{ form.max_interval_days }}">
         {% csrf_token %}
         <input type="hidden" name="return_query" value="{{ page.behavior.current_query_string }}">
-            {% include "includes/catalog/class_grid/planner/workspace_planner_intro.html" %}
+        <div class="planner-layout">
             {% include "includes/catalog/class_grid/planner/workspace_planner_core_fields.html" %}
             {% include "includes/catalog/class_grid/planner/workspace_planner_weekdays.html" %}
-            {% include "includes/catalog/class_grid/planner/workspace_planner_notes_and_actions.html" %}
+        </div>
+        {% include "includes/catalog/class_grid/planner/workspace_planner_notes_and_actions.html" %}
     </form>
+    {% endwith %}
+    {% include "includes/catalog/class_grid/planner/calendar.html" %}
 </section>
+{% include "includes/catalog/class_grid/planner/workspace_planner_reset.html" %}
 {% endif %}

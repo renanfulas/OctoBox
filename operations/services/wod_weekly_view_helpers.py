@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from operations.model_definitions import ClassType
 from operations.services.wod_input_contracts import duplicate_weekday_errors
-from operations.services.wod_paste_parser import resolve_movement_slug
+from operations.services.wod_paste_parser import prefer_air_squat, resolve_movement_slug
 
 
 def _first_form_error(form, fallback_message):
@@ -115,6 +115,7 @@ def _resolve_known_weekly_movement_slugs(parsed_payload, resolver=None):
                 slug = (resolver or resolve_movement_slug)(movement.get('movement_label_raw') or '')
                 if slug:
                     movement['movement_slug'] = slug
+                    prefer_air_squat(movement, block)
 
 
 

@@ -1,0 +1,9 @@
+{% csrf_token %}
+<input type="hidden" name="action" value="update_review_item">
+<input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
+<input type="hidden" name="plan_version" value="{{ weekly_plan.revision }}">
+<input type="hidden" name="etapa" value="conferir">
+<input type="hidden" name="dia" value="{{ week.review.fix_weekday }}">
+<input type="hidden" name="day_index" value="{{ line.day_index }}">
+<input type="hidden" name="block_index" value="{{ line.block_index }}">
+<input type="hidden" name="movement_index" value="{{ line.movement_index }}">

@@ -6,8 +6,10 @@ POR QUE ELE EXISTE:
 - distribui a grade em modulos internos por superficie e responsabilidade.
 */
 
+@import url("../design-system/components/native-date.css");
 @import url("./class-grid/scene.css");
 @import url("./class-grid/context.css");
 @import url("./class-grid/workspace.css");
+@import url("./class-grid/planner.css");
 @import url("./class-grid/calendar.css");
 @import url("./class-grid/responsive.css");

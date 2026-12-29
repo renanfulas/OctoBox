@@ -1,0 +1,63 @@
+{% with done=week.done %}
+<section class="wod-done" aria-labelledby="wod-week-title">
+    <header>
+        <h1 id="wod-week-title">{{ done.title }}</h1>
+        <p>{% if week.program_name %}{{ week.program_name }}, {% endif %}{{ week.range_label }}. {{ done.text }}</p>
+    </header>
+
+    <ul class="wod-done__days">
+        {% for day in done.days %}
+        <li>
+            <strong>{{ day.name }}, {{ day.date }}</strong>
+            <span class="wod-done__hours">{{ day.hours }}</span>
+            <span class="wod-done__status wod-done__status--{{ day.tone }}">{{ day.status }}</span>
+            {% if day.can_fix %}<a class="button secondary" href="{{ week.done_href }}&dia={{ day.weekday }}" aria-label="Corrigir {{ day.name|lower }}">Corrigir este dia</a>{% endif %}
+            {% for note in day.notes %}<span class="wod-done__note">{{ note }}</span>{% endfor %}
+        </li>
+        {% endfor %}
+    </ul>
+
+    <div class="wod-done__actions">
+        {% if done.has_unsent %}
+        <a class="button wod-week__primary" href="{{ week.review_href }}">Conferir e reenviar</a>
+        {% elif done.can_approve %}
+        <form method="post" hx-post="{% url 'workout-smart-paste' %}" hx-target="#wod-week" hx-swap="outerHTML" hx-disabled-elt="find button">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="approve_delivery">
+            <input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
+            <input type="hidden" name="plan_version" value="{{ weekly_plan.revision }}">
+            <button class="button wod-week__primary" type="submit" data-busy-label="Aprovando…">{{ done.approve_label }}</button>
+        </form>
+        {% endif %}
+        {% if done.individual_label %}
+        <a class="button {% if done.can_approve %}secondary{% else %}wod-week__primary{% endif %}" href="{{ done.approvals_href }}">{{ done.individual_label }}</a>
+        {% endif %}
+        {% if done.can_undo %}
+        <form method="post" hx-post="{% url 'workout-smart-paste' %}" hx-target="#wod-week" hx-swap="outerHTML" hx-disabled-elt="find button">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="undo_projection">
+            <input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
+            <input type="hidden" name="batch_id" value="{{ done.batch_id }}">
+            <button class="button secondary" type="submit" data-busy-label="Desfazendo…">Desfazer envio</button>
+        </form>
+        <p class="wod-week__hint">Dá para desfazer até a aprovação, por 24 horas. Seus ajustes continuam salvos.</p>
+        {% endif %}
+    </div>
+
+    <nav class="wod-done__more" aria-label="Mais opções">
+        <a href="{{ week.new_href }}">Colar outra semana</a>
+        <a href="{{ done.planner_href }}">Ver no Calendário</a>
+        <a href="{{ week.paste_href }}">Editar o texto</a>
+        <details>
+            <summary>Salvar como modelo</summary>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="plan_id" value="{{ weekly_plan.id }}">
+                <input type="hidden" name="action" value="create_stored_template">
+                <label><span>Nome do modelo</span><input type="text" name="template_name" value="{{ create_stored_template_form.template_name.value|default_if_none:'' }}" maxlength="120" required></label>
+                <button class="button secondary" type="submit">Salvar</button>
+            </form>
+        </details>
+    </nav>
+</section>
+{% endwith %}
