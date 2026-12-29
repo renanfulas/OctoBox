@@ -28,16 +28,6 @@ POR QUE ELE EXISTE:
 }
 
 @media (max-width: 960px) {
-    .weekday-picker {
-        grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    }
-
-    .weekday-picker .weekday-option,
-    .weekday-picker .weekday-option:nth-child(6),
-    .weekday-picker .weekday-option:nth-child(7) {
-        grid-column: auto;
-    }
-
     .class-grid-metric-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -388,24 +378,6 @@ POR QUE ELE EXISTE:
     .class-grid-head-badges .pill,
     .class-grid-head-badges .button {
         width: 100%;
-    }
-
-    .class-grid-planner-panel .actions.operation-hero-action-rail {
-        width: 100%;
-    }
-
-    .class-grid-planner-panel .actions.operation-hero-action-rail .button {
-        width: 100%;
-        justify-content: center;
-    }
-
-    .class-grid-planner-reset-rail {
-        width: 100%;
-    }
-
-    .class-grid-planner-reset-rail .button {
-        width: 100%;
-        justify-content: center;
     }
 
     .class-day-summary,

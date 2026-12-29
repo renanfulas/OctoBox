@@ -204,11 +204,44 @@ class CatalogViewTests(TestCase):
         self.assertContains(response, 'Calendário das próximas duas semanas')
         self.assertContains(response, 'Expandir mês')
         self.assertContains(response, 'Agenda de Hoje')
-        self.assertContains(response, 'Planejador recorrente')
+        self.assertContains(response, 'Planejar aulas recorrentes')
+        self.assertContains(response, 'Excluir grade inteira')
+        self.assertContains(response, 'data-class-grid-planner')
+        self.assertContains(response, 'data-year-digits="4"', count=2)
+        self.assertContains(response, 'id="id_start_date_picker"')
+        self.assertContains(response, 'id="id_end_date_picker"')
+        self.assertNotContains(response, 'Resetar aulas')
         self.assertContains(response, 'name="start_time"', html=False)
         self.assertContains(response, 'data-mask="time"', html=False)
         self.assertContains(response, 'name="anchor_date"', html=False)
         self.assertContains(response, 'data-year-digits="2"', html=False)
+
+    def test_class_grid_keeps_planner_errors_out_of_the_monthly_rotation(self):
+        self.client.force_login(self.user)
+        data = {
+            'title': 'Aula teste',
+            'workout_program': self.crossfit_program.pk,
+            'weekdays': ['0'],
+            'start_time': '07:00',
+            'sequence_count': 0,
+            'duration_minutes': 60,
+            'capacity': 18,
+            'start_date': '01062027',
+        }
+        for end, field, error in (
+            ('31/05/2027', 'end_date', 'igual ou posterior'),
+            ('30/09/2027', 'end_date', '120 dias'),
+            ('01/06/2027', 'weekdays', 'Nenhum dos dias marcados'),
+        ):
+            with self.subTest(end=end):
+                response = self.client.post(reverse('class-grid'), {**data, 'end_date': end})
+                self.assertEqual(response.status_code, 200)
+                page = response.context['class_grid_page']['data']
+                self.assertIn(error, str(page['schedule_form'].errors[field]))
+                self.assertFalse(page['rotation_form'].is_bound)
+                self.assertContains(response, 'id="class-grid-weekend-rotation" hidden')
+                self.assertContains(response, 'value="01/06/2027"')
+        self.assertFalse(ClassSession.objects.filter(title=data['title']).exists())
 
     def test_class_grid_can_create_recurring_schedule(self):
         self.client.force_login(self.user)
@@ -374,6 +407,7 @@ class CatalogViewTests(TestCase):
         # O rail so herda "hidden" quando NAO ha erro — com erro, ele precisa
         # continuar sem o atributo para o JS conseguir reabrir o dialog.
         self.assertNotContains(response, 'id="class-grid-weekend-rotation" hidden')
+        self.assertFalse(response.context['class_grid_page']['data']['schedule_form'].is_bound)
 
     def test_class_schedule_form_normalizes_single_digit_hour(self):
         start_date = timezone.localdate() + timezone.timedelta(days=1)
@@ -703,7 +737,8 @@ class CatalogViewTests(TestCase):
         self.assertEqual(delete_response.status_code, 302)
         self.assertFalse(ClassSession.objects.filter(pk=secondary_session.id).exists())
         self.assertTrue(AuditEvent.objects.filter(action='class_session_quick_updated').exists())
-        self.assertTrue(AuditEvent.objects.filter(action='class_session_quick_deleted').exists())
+        deleted_event = AuditEvent.objects.get(action='class_session_quick_deleted')
+        self.assertEqual(deleted_event.target_label, str(ClassSession._meta.verbose_name))
 
     def test_class_grid_quick_edit_renders_start_time_without_seconds(self):
         self.client.force_login(self.user)

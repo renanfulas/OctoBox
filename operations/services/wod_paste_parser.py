@@ -1,53 +1,28 @@
 """
-ARQUIVO: parser deterministico do Smart Paste semanal de WOD.
+ARQUIVO: leitura de uma linha de exercício do treino colado.
 
 POR QUE ELE EXISTE:
-- organiza texto livre PT-BR em um schema unico antes de qualquer fallback LLM.
+- transforma "Back squat 5x5 @75%" em exercício, séries, repetições e carga, com o
+  mesmo formato para a colagem da semana e para a correção de uma linha.
 
 O QUE ESTE ARQUIVO FAZ:
-1. identifica dias da semana e blocos.
-2. extrai metadados de bloco como rounds, timecap e intervalos.
-3. resolve movimentos por dicionario canonico.
+1. carrega o dicionário de movimentos e resolve o nome escrito.
+2. separa séries, repetições, carga e observação da linha.
 
 PONTOS CRITICOS:
-- nao autocorrige silenciosamente quando nao reconhece uma linha.
-- weekday tokenizer roda antes do matcher de movimento para evitar confusao.
+- não corrige em silêncio: nome que não casa com segurança fica sem slug e vira
+  pergunta na conferência.
+- `movement_label_raw` é o texto que o aluno lê; só perde a observação, que vai para `notes`.
+- a organização em dias e blocos fica em `wod_week_reader.py`.
 """
 
 from __future__ import annotations
 
 import re
-import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-
-WEEKDAY_LINES = (
-    (0, 'Segunda', ('segunda', 'segunda-feira')),
-    (1, 'Terca', ('terca', 'terca-feira')),
-    (2, 'Quarta', ('quarta', 'quarta-feira')),
-    (3, 'Quinta', ('quinta', 'quinta-feira')),
-    (4, 'Sexta', ('sexta', 'sexta-feira')),
-    (5, 'Sabado', ('sabado', 'sabado-feira')),
-    (6, 'Domingo', ('domingo',)),
-)
-
-BLOCK_HEADERS = (
-    ('mobility', ('mobilidade',)),
-    ('warmup', ('aquecimento',)),
-    ('strength', ('forca',)),
-    ('skill', ('skill',)),
-    ('metcon', ('wod',)),
-    ('cooldown', ('cooldown', 'descanso ativo')),
-)
-
-
-def _normalize_token(value: str) -> str:
-    normalized = unicodedata.normalize('NFKD', value or '')
-    ascii_value = ''.join(char for char in normalized if not unicodedata.combining(char))
-    ascii_value = ascii_value.lower().replace('-', ' ')
-    ascii_value = re.sub(r'[^a-z0-9/%.+ ]+', ' ', ascii_value)
-    return re.sub(r'\s+', ' ', ascii_value).strip()
+from operations.services.wod_movement_matching import is_only_filler, match_movement, normalize_token
 
 
 def _as_float(raw_value: str) -> float:
@@ -69,10 +44,10 @@ def _load_wod_movement_dictionary_cached(dictionary_path_value: str, modified_at
         if len(parts) != 2:
             continue
         slug = parts[0].strip('` ')
-        if slug == 'slug' or not re.fullmatch(r'[a-z0-9_]+', slug):
+        if slug == 'slug' or not re.fullmatch(r'[a-z][a-z0-9_]*', slug):
             continue
         aliases = [alias.strip() for alias in parts[1].split(',') if alias.strip()]
-        normalized_aliases = sorted({_normalize_token(slug), *(_normalize_token(alias) for alias in aliases)}, key=len, reverse=True)
+        normalized_aliases = sorted({normalize_token(slug), *(normalize_token(alias) for alias in aliases)}, key=len, reverse=True)
         entries.append((slug, tuple(normalized_aliases)))
     return tuple(entries)
 
@@ -81,28 +56,6 @@ def load_wod_movement_dictionary() -> list[tuple[str, tuple[str, ...]]]:
     dictionary_path = _wod_movement_dictionary_path()
     modified_at_ns = dictionary_path.stat().st_mtime_ns
     return list(_load_wod_movement_dictionary_cached(str(dictionary_path), modified_at_ns))
-
-
-def _match_weekday(line: str):
-    normalized = _normalize_token(line.rstrip(':'))
-    for weekday, label, aliases in WEEKDAY_LINES:
-        if any(normalized == _normalize_token(alias) for alias in aliases):
-            return weekday, label
-    return None
-
-
-def _match_block_header(line: str):
-    normalized = _normalize_token(line)
-    for kind, aliases in BLOCK_HEADERS:
-        for alias in aliases:
-            if normalized == alias or normalized.startswith(f'{alias} '):
-                rest = line[len(line.split()[0]):].strip() if ' ' in normalized else ''
-                if normalized == alias:
-                    rest = ''
-                else:
-                    rest = line.strip()[len(line.strip().split(maxsplit=1)[0]):].strip()
-                return kind, rest
-    return None
 
 
 def _build_day(weekday: int, weekday_label: str) -> dict:
@@ -128,105 +81,115 @@ def _build_block(kind: str, sort_order: int) -> dict:
     }
 
 
-def _add_note(block: dict, note: str):
-    note = note.strip()
-    if not note:
-        return
-    if block['notes']:
-        block['notes'] = f"{block['notes']} {note}"
-    else:
-        block['notes'] = note
-
-
-def _parse_block_metadata(line: str):
-    normalized = _normalize_token(line)
-    metadata = {}
-    match = re.fullmatch(r'(amrap|for time)(?:\s+(\d+))?(?:\s*(?:m|min|mins|minuto|minutos))?', normalized)
-    if match:
-        score_type = 'amrap' if match.group(1) == 'amrap' else 'for_time'
-        metadata.update({'score_type': score_type, 'format_spec': line.strip()})
-        if match.group(2):
-            metadata['timecap_min'] = int(float(match.group(2).replace(',', '.')))
-        return metadata
-    if re.fullmatch(r'\d+x', normalized):
-        rounds = int(normalized[:-1])
-        metadata.update({'rounds': rounds, 'format_spec': line.strip()})
-        return metadata
-    match = re.fullmatch(r'(\d+)\s+rounds?(?:\s+(\d+(?:[.,]\d+)?)%)?', normalized)
-    if match:
-        metadata.update({'rounds': int(match.group(1)), 'format_spec': line.strip()})
-        if match.group(2):
-            metadata['inherited_load_percentage_rm'] = float(match.group(2).replace(',', '.'))
-        return metadata
-    match = re.fullmatch(r'emom\s+(\d+)\s*(?:mins|minutos|minuto|min|m)', normalized)
-    if match:
-        metadata.update(
-            {
-                'timecap_min': int(match.group(1)),
-                'interval_seconds': 60,
-                'score_type': 'emom',
-                'format_spec': line.strip(),
-            }
-        )
-        return metadata
-    match = re.fullmatch(r'amrap\s+(\d+)m', normalized)
-    if match:
-        metadata.update({'timecap_min': int(match.group(1)), 'score_type': 'amrap', 'format_spec': line.strip()})
-        return metadata
-    match = re.fullmatch(r'(\d+)m', normalized)
-    if match:
-        metadata.update({'timecap_min': int(match.group(1))})
-        return metadata
-    match = re.fullmatch(r'a cada (\d+)s por (\d+)\s*x', normalized)
-    if match:
-        metadata.update(
-            {
-                'interval_seconds': int(match.group(1)),
-                'rounds': int(match.group(2)),
-                'format_spec': line.strip(),
-                'score_type': 'rounds_reps',
-            }
-        )
-        return metadata
-    match = re.fullmatch(r'(\d+)/(\d+)/(\d+)', normalized)
-    if match:
-        metadata.update({'score_type': 'rounds_reps', 'format_spec': line.strip()})
-        return metadata
-    match = re.fullmatch(r'(\d+)\s+rounds?', normalized)
-    if match:
-        metadata.update({'rounds': int(match.group(1)), 'format_spec': line.strip()})
-        return metadata
-    return None
-
-
-def _is_block_note_candidate(line: str) -> bool:
-    normalized = _normalize_token(line)
-    return (
-        normalized.startswith('cada quebra')
-        or normalized.startswith('duplas')
-        or 'um round para cada' in normalized
-    )
-
-
 def resolve_movement_slug(name_fragment: str, *, exact_only: bool = False) -> str | None:
-    normalized_name = _normalize_token(name_fragment)
-    if not normalized_name:
+    """Exercício do dicionário para o texto, com ou sem quantidade e carga em volta."""
+    text = (name_fragment or '').strip()
+    if not text:
         return None
-    exact_match = None
-    partial_match = None
-    for slug, aliases in load_wod_movement_dictionary():
-        for alias in aliases:
-            if normalized_name == alias:
-                if exact_match is None or len(alias) > len(exact_match[1]):
-                    exact_match = (slug, alias)
-            elif normalized_name.endswith(f' {alias}') or normalized_name.startswith(f'{alias} ') or f' {alias} ' in f' {normalized_name} ':
-                if partial_match is None or len(alias) > len(partial_match[1]):
-                    partial_match = (slug, alias)
-    if exact_match is not None:
-        return exact_match[0]
-    if partial_match is not None and not exact_only:
-        return partial_match[0]
-    return None
+    entries = load_wod_movement_dictionary()
+    return match_movement(text, entries, exact_only=exact_only)
+
+
+# --- Linha de exercício -----------------------------------------------------
+
+_REST_LINE_RE = re.compile(
+    r'(?:\d+\s*(?:minutos?|mins?|m|segundos?|seg|s)?\s*)?(?:de\s+)?(?:rest|descanso|descansar|descanse)'
+    r'(?:\s*(?:de\s+)?\d+\s*(?:minutos?|mins?|m|segundos?|seg|s)?)?'
+    r'(?:\s+(?:entre|between)\s+(?:os\s+|as\s+)?(?:rounds?|series|sets?))?'
+)
+_UNIT = r"(?:\s?(?:minutos|minuto|mins|min|metros|metro|milhas|milha|miles|mile|km|m|calorias|caloria|cals|cal|segundos|seg|sec)\b|s\b|['’\"”](?=\s|$))"
+_REPS = r'\d+(?:[.,]\d+)?(?:\s*(?:a|-)\s*\d+)?'
+_SETS_FIRST_RE = re.compile(
+    rf'^(?P<sets>\d+)\s*(?:[x×]\s*|(?:s[ée]ries?|sets?)\s+(?:(?:de|of|x)\s+)?)(?P<reps>{_REPS}{_UNIT}?)'
+    r'\s+(?:reps?\w*\s+)?(?P<name>\D.*)$', re.IGNORECASE,
+)
+_SETS_AFTER_RE = re.compile(
+    rf'^(?P<name>.+?)\s*[:–—-]?\s+(?P<sets>\d+)\s*[x×]\s*(?P<reps>{_REPS}{_UNIT}?)(?P<tail>(?:\s|@).*)?$', re.IGNORECASE,
+)
+_LADDER_AFTER_RE = re.compile(r'^(?P<name>.+?)\s*[:–—-]?\s+(?P<ladder>\d+(?:-\d+)+)(?P<tail>(?:\s|@).*)?$')
+_REPS_FIRST_RE = re.compile(
+    rf'^(?P<reps>\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)?(?:\s*(?:a|-)\s*\d+)?(?:/\d+)?{_UNIT}?)'
+    r'(?:\s*x)?(?:\s*reps?\b|\s*repeti[çc][õo]es)?\s+(?P<name>.+)$', re.IGNORECASE,
+)
+_REPS_AFTER_RE = re.compile(
+    rf'^(?P<name>\D.*?)\s*[:–—-]?\s+(?P<reps>\d+(?:[.,]\d+)?{_UNIT}|\d+(?=\s*$))(?P<tail>\s.*)?$', re.IGNORECASE,
+)
+_LOAD = (
+    r'\d+(?:[.,]\d+)?\s*/\s*\d+(?:[.,]\d+)?(?:\s*(?:kg|lbs?))?|\d+(?:[.,]\d+)?\s*(?:kg|lbs?)'
+    r'|\d+(?:[.,]\d+)?(?:\s*(?:-|a)\s*\d+(?:[.,]\d+)?)?\s*%(?:\s*(?:d[oe]\s+)?(?:1?\s*rm|pr))?'
+)
+_LOAD_RE = re.compile(rf'(?:^|\s)(?:(?:a|com|c/)\s+)?@?\s*(?P<load>{_LOAD})(?=\s|$)', re.IGNORECASE)
+_LOAD_NOTE_RE = re.compile(rf'(?:@\s*)?(?P<load>{_LOAD})', re.IGNORECASE)
+_STATION_RE = re.compile(r'^(?:([A-F]\d?)\s*[).:-]\s*|([A-F])\s+)(\S.*)$', re.IGNORECASE)
+_MINUTE_RE = re.compile(
+    r'^(?:min(?:uto)?s?\.?\s*(?P<a>\d{1,2}|[íi]mpar(?:es)?|par(?:es)?)|(?P<b>\d{1,2})\s*[ºo°]\s*min(?:uto)?)'
+    r'\s*[:)–—-]?\s+(?P<body>\S.*)$', re.IGNORECASE,
+)
+_INSTRUCTION_WORDS = frozenset(
+    '''subir subindo aumentar aumentando chegar usar usando manter mantendo descansar trocar trocando carga carregar
+    obs observacao meta alvo score pontuacao resultado ate cada todos todo se quem apos antes'''.split()
+)
+
+
+def _split_inline_notes(text: str):
+    """Tira (observação) e *observação* do nome. Carga entre parênteses continua visível."""
+    notes, loads = [], []
+
+    def from_parentheses(match):
+        content = match.group(1).strip()
+        load = _LOAD_NOTE_RE.fullmatch(content)
+        if load:
+            loads.append(load.group('load'))
+            return match.group(0)
+        if content:
+            notes.append(content)
+        return ' '
+
+    def from_stars(match):
+        notes.append(match.group(1).strip())
+        return ' '
+
+    label = re.sub(r'\(([^()]*)\)', from_parentheses, re.sub(r'\*([^*]+)\*', from_stars, text))
+    label = re.sub(r'\s+', ' ', re.sub(r'["“”](?!\s|$)|(?<=\D)["“”]', ' ', label)).strip(' -–—')
+    return label, notes, (loads[0] if loads else None)
+
+
+def _clean_load(load: str) -> str:
+    """"75% do 1RM" e "75% PR" viram "75%"; "60% RM" e quilos ficam como escritos."""
+    percentage = re.match(r'(\d+(?:[.,]\d+)?(?:\s*(?:-|a)\s*\d+(?:[.,]\d+)?)?)\s*%(.*)$', load)
+    if percentage and percentage.group(2).strip().lower() not in ('', 'rm'):
+        return f'{percentage.group(1)}%'
+    return load.strip()
+
+
+def _read_quantity(text: str):
+    """Devolve (nome, séries, repetições) sem perder o que sobrou da linha."""
+    match = _SETS_FIRST_RE.match(text)
+    if match:
+        return match.group('name'), int(match.group('sets')), match.group('reps').strip()
+    match = _SETS_AFTER_RE.match(text)
+    if match:
+        return f"{match.group('name')} {match.group('tail') or ''}", int(match.group('sets')), match.group('reps').strip()
+    match = _LADDER_AFTER_RE.match(text)
+    if match and not text[0].isdigit():
+        steps = match.group('ladder').split('-')
+        sets, reps = (len(steps), steps[0]) if len(set(steps)) == 1 else (None, match.group('ladder'))
+        return f"{match.group('name')} {match.group('tail') or ''}", sets, reps
+    match = _REPS_FIRST_RE.match(text)
+    if match:
+        return match.group('name'), None, match.group('reps').strip()
+    match = _REPS_AFTER_RE.match(text)
+    if match and resolve_movement_slug(match.group('name')):
+        return f"{match.group('name')} {match.group('tail') or ''}", None, match.group('reps').strip()
+    return text, None, None
+
+
+def _movement(label, *, sort_order, emom_label=None, is_scaled_alternative=False, **fields):
+    return {
+        'movement_slug': None, 'movement_label_raw': label, 'sets': None, 'reps_spec': None, 'load_spec': None,
+        'load_rx_male_kg': None, 'load_rx_female_kg': None, 'load_percentage_rm': None, 'emom_label': emom_label,
+        'notes': None, 'is_scaled_alternative': is_scaled_alternative, 'sort_order': sort_order, **fields,
+    }
 
 
 def _parse_single_movement(
@@ -237,271 +200,107 @@ def _parse_single_movement(
     emom_label: str | None = None,
     is_scaled_alternative: bool = False,
 ):
-    text = raw_text.strip()
-    if not text:
+    label, notes, load_spec = _split_inline_notes(raw_text.strip())
+    if not label:
         return None
-    if _normalize_token(text) == 'rest':
-        return {
-            'movement_slug': None,
-            'movement_label_raw': text,
-            'sets': None,
-            'reps_spec': None,
-            'load_spec': None,
-            'load_rx_male_kg': None,
-            'load_rx_female_kg': None,
-            'load_percentage_rm': None,
-            'emom_label': emom_label,
-            'notes': 'descanso',
-            'is_scaled_alternative': is_scaled_alternative,
-            'sort_order': sort_order,
-        }
+    context = {'sort_order': sort_order, 'emom_label': emom_label, 'is_scaled_alternative': is_scaled_alternative}
+    if _REST_LINE_RE.fullmatch(normalize_token(label)):
+        # Descanso não é exercício a identificar: fica como texto do coach
+        # ('custom') em vez de virar pendência de revisão.
+        return _movement(label, movement_slug='custom', notes='descanso', **context)
 
-    reps_spec = None
-    load_spec = None
-    load_rx_male_kg = None
-    load_rx_female_kg = None
-    load_percentage_rm = inherited_load_percentage_rm
-    sets = None
-    notes = None
-    working_text = text
+    starts_with_number = label[0].isdigit()
+    name, sets, reps_spec = _read_quantity(re.sub(r'\([^()]*\)', ' ', label).strip().rstrip('.'))
+    if load_spec is None:
+        load_match = _LOAD_RE.search(name)
+        if load_match and name[:load_match.start()].strip():
+            load_spec = load_match.group('load')
+            name = f'{name[:load_match.start()]} {name[load_match.end():]}'
+    name = name.strip(' :–—-,.@')
+    load_spec = _clean_load(load_spec) if load_spec else None
 
-    sets_match = re.match(
-        r'^(?P<name>.+?)\s+(?P<sets>\d+)\s*[x×]\s*(?P<reps>\d+(?:[.,]\d+)?(?:\s*a\s*\d+)?)(?P<tail>.*)$',
-        working_text,
-        flags=re.IGNORECASE,
-    )
-    if sets_match:
-        sets = int(sets_match.group('sets'))
-        reps_spec = sets_match.group('reps').strip()
-        working_text = f"{sets_match.group('name')} {sets_match.group('tail')}".strip()
-    else:
-        reps_match = re.match(
-            r'^(?P<reps>\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)?(?:\s*a\s*\d+)?(?:/\d+)?(?:\s?(?:minutos|minuto|mins|min|km|m))?)\s+(?P<name>.+)$',
-            working_text,
-            flags=re.IGNORECASE,
-        )
-        if reps_match:
-            reps_spec = reps_match.group('reps').strip()
-            working_text = reps_match.group('name').strip()
+    movement_slug = resolve_movement_slug(name)
+    if movement_slug is None:
+        if is_only_filler(name):
+            if not re.fullmatch(r'\d+(?:[.,]\d+)?\s?km', label, flags=re.IGNORECASE):
+                return None
+            # "1 km" sozinho no meio do treino é corrida.
+            movement_slug, reps_spec = 'run', label
+        elif reps_spec is None and load_spec is None:
+            return None
+        elif not starts_with_number and normalize_token(name).split()[0] in _INSTRUCTION_WORDS:
+            return None
 
-    load_match = re.match(
-        r'^(?P<name>.+?)\s+(?P<load>(?:\d+(?:[.,]\d+)?\s*/\s*\d+(?:[.,]\d+)?(?:\s*kg)?)|(?:\d+(?:[.,]\d+)?\s*kg)|(?:\d+(?:[.,]\d+)?\s*%\s*(?:rm)?))$',
-        working_text,
-        flags=re.IGNORECASE,
-    )
-    if load_match:
-        working_text = load_match.group('name').strip()
-        load_spec = load_match.group('load').strip()
-
+    load_percentage_rm, load_pair = (None if load_spec else inherited_load_percentage_rm), None
     if load_spec and '%' in load_spec:
-        percentage_match = re.search(r'(\d+(?:[.,]\d+)?)\s*%', load_spec)
-        if percentage_match:
-            load_percentage_rm = float(percentage_match.group(1).replace(',', '.'))
-    elif load_spec and '/' in load_spec:
-        pair = re.match(r'\s*(\d+(?:[.,]\d+)?)\s*/\s*(\d+(?:[.,]\d+)?)', load_spec)
-        if pair:
-            load_rx_male_kg = _as_float(pair.group(1))
-            load_rx_female_kg = _as_float(pair.group(2))
+        percentage = re.fullmatch(r'(\d+(?:[.,]\d+)?)\s*%.*', load_spec)
+        load_percentage_rm = _as_float(percentage.group(1)) if percentage else None
+    elif load_spec:
+        load_pair = re.match(r'\s*(\d+(?:[.,]\d+)?)\s*/\s*(\d+(?:[.,]\d+)?)', load_spec)
+    return _movement(
+        label,
+        movement_slug=movement_slug,
+        sets=sets,
+        reps_spec=reps_spec,
+        load_spec=load_spec,
+        load_rx_male_kg=_as_float(load_pair.group(1)) if load_pair else None,
+        load_rx_female_kg=_as_float(load_pair.group(2)) if load_pair else None,
+        load_percentage_rm=load_percentage_rm,
+        notes='; '.join(notes) or None,
+        **context,
+    )
 
-    movement_slug = resolve_movement_slug(working_text)
-    if movement_slug is None and reps_spec is None and load_spec is None:
-        return None
 
-    return {
-        'movement_slug': movement_slug,
-        'movement_label_raw': text,
-        'sets': sets,
-        'reps_spec': reps_spec,
-        'load_spec': load_spec,
-        'load_rx_male_kg': load_rx_male_kg,
-        'load_rx_female_kg': load_rx_female_kg,
-        'load_percentage_rm': load_percentage_rm,
-        'emom_label': emom_label,
-        'notes': notes,
-        'is_scaled_alternative': is_scaled_alternative,
-        'sort_order': sort_order,
-    }
+def _split_station(line: str):
+    """Estação do EMOM: "A 6 push jerk", "B) 12 pistol", "min 3: descanso"."""
+    minute = _MINUTE_RE.match(line)
+    if minute:
+        return f"Min {(minute.group('a') or minute.group('b')).lower()}", minute.group('body').strip()
+    station = _STATION_RE.match(line)
+    # "a cada minuto" e "e depois" não são estação: sem pontuação, só letra maiúscula ou antes de número.
+    if station and (station.group(1) or station.group(2).isupper() or station.group(3)[0].isdigit()):
+        return (station.group(1) or station.group(2)).upper(), station.group(3).strip()
+    return None, line
+
 
 def _parse_movement_line(line: str, block: dict):
-    emom_label = None
-    working_line = line.strip()
-    emom_match = re.match(r'^([A-E])\s+(.+)$', working_line, flags=re.IGNORECASE)
-    if emom_match:
-        emom_label = emom_match.group(1).upper()
-        working_line = emom_match.group(2).strip()
+    """Exercícios da linha (complexo com "+", alternativa com "/" ou "ou"), ou None se não for exercício."""
+    emom_label, working_line = _split_station(line.strip())
+    movements = []
 
-    inherited_load = block.get('_inherited_load_percentage_rm')
-    movement_payloads = []
-    sequence_parts = [part.strip() for part in re.split(r'\s+\+\s+', working_line) if part.strip()]
-    for sequence_part in sequence_parts:
-        alternatives = [
-            part.strip() for part in re.split(r'\s+/\s+|\s+ou\s+', sequence_part, flags=re.IGNORECASE)
-            if part.strip()
-        ]
-        if len(alternatives) > 1 and all(re.match(r'^\d', part) for part in alternatives):
-            for alt_index, alternative in enumerate(alternatives):
-                movement_payload = _parse_single_movement(
-                    alternative,
-                    sort_order=len(block['movements']) + len(movement_payloads),
-                    inherited_load_percentage_rm=inherited_load,
-                    emom_label=emom_label,
-                    is_scaled_alternative=alt_index > 0,
-                )
-                if movement_payload is None:
-                    return None
-                movement_payloads.append(movement_payload)
-            continue
-
-        movement_payload = _parse_single_movement(
-            sequence_part,
-            sort_order=len(block['movements']) + len(movement_payloads),
-            inherited_load_percentage_rm=inherited_load,
+    def read(text, *, is_alternative=False):
+        movement = _parse_single_movement(
+            text,
+            sort_order=len(block['movements']) + len(movements),
+            inherited_load_percentage_rm=block.get('inherited_load_percentage_rm'),
             emom_label=emom_label,
+            is_scaled_alternative=is_alternative,
         )
-        if movement_payload is None:
-            return None
-        movement_payloads.append(movement_payload)
-    return movement_payloads
+        if movement is not None:
+            prefer_air_squat(movement, block)
+            movements.append(movement)
+        return movement is not None
+
+    for part in re.split(r'\s+\+\s+|\s*\+\s*(?=\d)', working_line):
+        options = [option.strip() for option in re.split(r'\s+/\s+|\s+ou\s+', part, flags=re.IGNORECASE) if option.strip()]
+        is_choice = len(options) > 1 and (
+            all(option[0].isdigit() for option in options) or all(resolve_movement_slug(option) for option in options)
+        )
+        for index, option in enumerate(options if is_choice else [part]):
+            if option.strip() and not read(option, is_alternative=index > 0):
+                return None
+    return movements or None
 
 
-def parse_weekly_wod_text(text: str) -> dict:
-    result = {
-        'week_label': None,
-        'parse_warnings': [],
-        'days': [],
-    }
-    current_day = None
-    current_block = None
-
-    for line_number, raw_line in enumerate(text.splitlines(), start=1):
-        stripped_line = raw_line.strip()
-        if not stripped_line:
-            continue
-
-        weekday_match = _match_weekday(stripped_line)
-        if weekday_match is not None:
-            weekday, weekday_label = weekday_match
-            current_day = _build_day(weekday, weekday_label)
-            result['days'].append(current_day)
-            current_block = None
-            continue
-
-        if current_day is None:
-            result['parse_warnings'].append(
-                {
-                    'line_number': line_number,
-                    'line_text': stripped_line,
-                    'message': 'linha fora de um dia da semana',
-                }
-            )
-            continue
-
-        header_match = _match_block_header(stripped_line)
-        if header_match is not None:
-            kind, remainder = header_match
-            current_block = _build_block(kind, sort_order=len(current_day['blocks']))
-            current_day['blocks'].append(current_block)
-            if remainder:
-                metadata = _parse_block_metadata(remainder)
-                if metadata:
-                    current_block.update({key: value for key, value in metadata.items() if not key.startswith('_')})
-                    if 'inherited_load_percentage_rm' in metadata:
-                        current_block['_inherited_load_percentage_rm'] = metadata['inherited_load_percentage_rm']
-                    if current_block['kind'] == 'metcon' and current_block['score_type'] is None and current_block['timecap_min'] is not None:
-                        current_block['score_type'] = 'for_time'
-                else:
-                    current_block['title'] = remainder
-            continue
-
-        if current_block is None:
-            result['parse_warnings'].append(
-                {
-                    'line_number': line_number,
-                    'line_text': stripped_line,
-                    'message': 'linha fora de um bloco reconhecido',
-                }
-            )
-            continue
-
-        metadata = _parse_block_metadata(stripped_line)
-        if metadata is not None:
-            current_block.update({key: value for key, value in metadata.items() if not key.startswith('_')})
-            if 'inherited_load_percentage_rm' in metadata:
-                current_block['_inherited_load_percentage_rm'] = metadata['inherited_load_percentage_rm']
-            if current_block['kind'] == 'metcon' and current_block['score_type'] is None:
-                if current_block['timecap_min'] is not None or current_block['format_spec'] or current_block['rounds'] is not None:
-                    current_block['score_type'] = 'for_time'
-            continue
-
-        category_line = re.match(r'^(?P<category>rx|scaled)\s*:\s*(?P<body>.+)$', stripped_line, flags=re.IGNORECASE)
-        if category_line:
-            category = category_line.group('category').lower()
-            movement_line = category_line.group('body').strip()
-            rounds_match = re.match(
-                r'^(?P<rounds>\d+)\s+rounds?(?:\s+de)?\s+(?P<movement>.+)$',
-                movement_line,
-                flags=re.IGNORECASE,
-            )
-            if rounds_match:
-                parsed_rounds = int(rounds_match.group('rounds'))
-                if current_block['rounds'] not in (None, parsed_rounds):
-                    result['parse_warnings'].append({
-                        'line_number': line_number,
-                        'line_text': stripped_line,
-                        'message': 'alternativas RX/Scaled declaram números de rounds diferentes',
-                    })
-                    continue
-                current_block['rounds'] = parsed_rounds
-                rounds_label = f'{parsed_rounds} rounds'
-                if rounds_label not in (current_block.get('format_spec') or ''):
-                    current_block['format_spec'] = f"{current_block.get('format_spec') or ''} {rounds_label}".strip()
-                movement_line = rounds_match.group('movement').strip()
-            movement_payloads = _parse_movement_line(movement_line, current_block)
-            if movement_payloads is None:
-                result['parse_warnings'].append({
-                    'line_number': line_number,
-                    'line_text': stripped_line,
-                    'message': 'prescrição RX/Scaled não reconhecida integralmente',
-                })
-                continue
-            for movement_payload in movement_payloads:
-                movement_payload['movement_label_raw'] = stripped_line
-                movement_payload['is_scaled_alternative'] = category == 'scaled'
-            current_block['movements'].extend(movement_payloads)
-            continue
-
-        ladder_movement = re.match(r'^(?P<scheme>\d+(?:\s*-\s*\d+)+)\s+(?P<movement>.+)$', stripped_line)
-        if ladder_movement:
-            ladder_spec = re.sub(r'\s*-\s*', '-', ladder_movement.group('scheme'))
-            existing_spec = current_block.get('format_spec') or ''
-            current_block['format_spec'] = f'{existing_spec} {ladder_spec}'.strip()
-            current_block['score_type'] = current_block.get('score_type') or 'rounds_reps'
-            movement_payloads = _parse_movement_line(ladder_movement.group('movement'), current_block)
-            if movement_payloads is not None:
-                current_block['movements'].extend(movement_payloads)
-                continue
-
-        if _is_block_note_candidate(stripped_line):
-            _add_note(current_block, stripped_line)
-            continue
-
-        movement_payloads = _parse_movement_line(stripped_line, current_block)
-        if movement_payloads is not None:
-            current_block['movements'].extend(movement_payloads)
-            continue
-
-        if re.match(r'^semana\s+\d+$', _normalize_token(stripped_line)) and not current_block['title']:
-            current_block['title'] = stripped_line
-            continue
-
-        _add_note(current_block, stripped_line)
-
-    for day in result['days']:
-        for block in day['blocks']:
-            block.pop('_inherited_load_percentage_rm', None)
-            if block['kind'] == 'metcon' and block['score_type'] is None and block['movements']:
-                block['score_type'] = 'for_time'
-    return result
+def prefer_air_squat(movement: dict, block: dict) -> None:
+    """"10 agachamentos" no aquecimento é sem barra; com carga, séries ou em Força é back squat."""
+    if movement.get('movement_slug') != 'back_squat' or block.get('kind') in ('strength', 'skill'):
+        return
+    if any(movement.get(key) for key in ('sets', 'load_spec', 'load_percentage_rm')):
+        return
+    words = set(normalize_token(re.sub(r'\(.*?\)|\d+', ' ', movement.get('movement_label_raw') or '')).split())
+    if len(words - {'livre', 'livres', 'de', 'reps', 'x'}) == 1 and 'bs' not in words:
+        movement['movement_slug'] = 'air_squat'
 
 
-__all__ = ['load_wod_movement_dictionary', 'parse_weekly_wod_text', 'resolve_movement_slug']
+__all__ = ['load_wod_movement_dictionary', 'prefer_air_squat', 'resolve_movement_slug']

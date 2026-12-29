@@ -9,7 +9,7 @@ ARQUIVO: modal expandido do calendario mensal.
             type="button"
             id="toggle-monthly-rotation"
             data-action="toggle-monthly-rotation"
-            aria-expanded="{% if page.data.schedule_form.errors %}true{% else %}false{% endif %}"
+            aria-expanded="{% if page.data.rotation_form.errors %}true{% else %}false{% endif %}"
             aria-controls="class-grid-weekend-rotation"
         >
             Escala
@@ -21,7 +21,7 @@ ARQUIVO: modal expandido do calendario mensal.
         <h2 class="section-title-sm" id="class-monthly-modal-title">{{ page.data.selected_month_label }}</h2>
 
         {% if page.capabilities.can_manage_classes %}
-        <form method="post" class="class-rotation-rail" novalidate data-panel="class-grid-weekend-rotation" id="class-grid-weekend-rotation" {% if not page.data.schedule_form.errors %}hidden{% endif %}>
+        <form method="post" class="class-rotation-rail" novalidate data-panel="class-grid-weekend-rotation" id="class-grid-weekend-rotation" {% if not page.data.rotation_form.errors %}hidden{% endif %}>
             {% csrf_token %}
             <input type="hidden" name="form_kind" value="planner">
             <input type="hidden" name="return_query" value="{{ page.behavior.current_query_string }}">
@@ -39,7 +39,7 @@ ARQUIVO: modal expandido do calendario mensal.
 
             <div class="class-rotation-rail__grid">
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.title.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.title.label }}</span>
                     <input
                         type="text"
                         name="title"
@@ -47,33 +47,33 @@ ARQUIVO: modal expandido do calendario mensal.
                         maxlength="100"
                         placeholder="Ex.: Open Box Rodizio"
                     >
-                    {% for error in page.data.schedule_form.title.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    {% for error in page.data.rotation_form.title.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
 
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.workout_program.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.workout_program.label }}</span>
                     <select name="workout_program" required>
                         <option value="">Selecione a modalidade</option>
-                        {% for value, label in page.data.schedule_form.workout_program.field.choices %}
+                        {% for value, label in page.data.rotation_form.workout_program.field.choices %}
                         {% if value %}<option value="{{ value }}" {% if value|stringformat:'s' == page.data.weekend_rotation_state.workout_program_id %}selected{% endif %}>{{ label }}</option>{% endif %}
                         {% endfor %}
                     </select>
-                    <small class="meta-text">{{ page.data.schedule_form.workout_program.help_text }}</small>
-                    {% for error in page.data.schedule_form.workout_program.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    <small class="meta-text">{{ page.data.rotation_form.workout_program.help_text }}</small>
+                    {% for error in page.data.rotation_form.workout_program.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
 
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.coach.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.coach.label }}</span>
                     <select name="coach">
-                        {% for value, label in page.data.schedule_form.coach.field.choices %}
+                        {% for value, label in page.data.rotation_form.coach.field.choices %}
                         <option value="{{ value }}" {% if value|stringformat:'s' == page.data.weekend_rotation_state.coach_id %}selected{% endif %}>{{ label }}</option>
                         {% endfor %}
                     </select>
-                    {% for error in page.data.schedule_form.coach.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    {% for error in page.data.rotation_form.coach.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
 
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.start_time.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.start_time.label }}</span>
                     <input
                         type="text"
                         name="start_time"
@@ -85,11 +85,11 @@ ARQUIVO: modal expandido do calendario mensal.
                         pattern="([01]\d|2[0-3]):[0-5]\d"
                         data-mask="time"
                     >
-                    {% for error in page.data.schedule_form.start_time.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    {% for error in page.data.rotation_form.start_time.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
 
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.duration_minutes.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.duration_minutes.label }}</span>
                     <input
                         type="number"
                         name="duration_minutes"
@@ -98,11 +98,11 @@ ARQUIVO: modal expandido do calendario mensal.
                         max="999"
                         placeholder="60"
                     >
-                    {% for error in page.data.schedule_form.duration_minutes.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    {% for error in page.data.rotation_form.duration_minutes.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
 
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.capacity.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.capacity.label }}</span>
                     <input
                         type="number"
                         name="capacity"
@@ -111,11 +111,11 @@ ARQUIVO: modal expandido do calendario mensal.
                         max="999"
                         placeholder="20"
                     >
-                    {% for error in page.data.schedule_form.capacity.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    {% for error in page.data.rotation_form.capacity.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
 
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.anchor_date.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.anchor_date.label }}</span>
                     <input
                         type="text"
                         name="anchor_date"
@@ -130,25 +130,25 @@ ARQUIVO: modal expandido do calendario mensal.
                         data-date-invalid-message="Use uma data valida no formato dd/mm/aa."
                         data-date-incomplete-message="Use a data no formato dd/mm/aa. Ex.: 11/04/26."
                     >
-                    <small class="meta-text">{{ page.data.schedule_form.anchor_date.help_text }}</small>
-                    {% for error in page.data.schedule_form.anchor_date.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    <small class="meta-text">{{ page.data.rotation_form.anchor_date.help_text }}</small>
+                    {% for error in page.data.rotation_form.anchor_date.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
 
                 <label>
-                    <span class="field-label">{{ page.data.schedule_form.interval_days.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.interval_days.label }}</span>
                     <select name="interval_days">
-                        {% for value, label in page.data.schedule_form.interval_days.field.choices %}
+                        {% for value, label in page.data.rotation_form.interval_days.field.choices %}
                         <option value="{{ value }}" {% if value|stringformat:'s' == page.data.weekend_rotation_state.interval_days %}selected{% endif %}>{{ label }}</option>
                         {% endfor %}
                     </select>
-                    <small class="meta-text">{{ page.data.schedule_form.interval_days.help_text }}</small>
-                    {% for error in page.data.schedule_form.interval_days.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    <small class="meta-text">{{ page.data.rotation_form.interval_days.help_text }}</small>
+                    {% for error in page.data.rotation_form.interval_days.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </label>
             </div>
 
             <div class="class-rotation-rail__footer">
                 <div>
-                    <span class="field-label">{{ page.data.schedule_form.weekdays.label }}</span>
+                    <span class="field-label">{{ page.data.rotation_form.weekdays.label }}</span>
                     <div class="class-rotation-weekdays">
                         <label class="weekday-option">
                             <input type="checkbox" name="weekdays" value="5" {% if page.data.weekend_rotation_state.selected_saturday %}checked{% endif %}>
@@ -159,12 +159,12 @@ ARQUIVO: modal expandido do calendario mensal.
                             <span>Domingo</span>
                         </label>
                     </div>
-                    {% for error in page.data.schedule_form.weekdays.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+                    {% for error in page.data.rotation_form.weekdays.errors %}<span class="form-error">{{ error }}</span>{% endfor %}
                 </div>
 
                 <label class="class-grid-checkbox">
                     <input type="checkbox" name="skip_existing" {% if page.data.weekend_rotation_state.skip_existing %}checked{% endif %}>
-                    <span>{{ page.data.schedule_form.skip_existing.label }}</span>
+                    <span>{{ page.data.rotation_form.skip_existing.label }}</span>
                 </label>
 
                 <div class="class-rotation-rail__actions">
@@ -173,7 +173,7 @@ ARQUIVO: modal expandido do calendario mensal.
                 </div>
             </div>
 
-            {% for error in page.data.schedule_form.non_field_errors %}<span class="form-error">{{ error }}</span>{% endfor %}
+            {% for error in page.data.rotation_form.non_field_errors %}<span class="form-error">{{ error }}</span>{% endfor %}
         </form>
         {% endif %}
 

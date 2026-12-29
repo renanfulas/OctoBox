@@ -1,0 +1,109 @@
+<section class="wod-paste" aria-labelledby="wod-week-title">
+    <h1 id="wod-week-title">Cole o treino da semana</h1>
+
+    {% with problem=smart_paste_problem %}{% if problem and problem.kind != 'no_day' %}
+    <div class="wod-week__alert" role="alert">
+        <strong>{{ problem.title }}</strong>
+        <p>{{ problem.text }}</p>
+        {% if problem.examples %}
+        <ul>
+            {% for example in problem.examples %}<li>{{ example }}</li>{% endfor %}
+            {% if problem.more %}<li>E mais {{ problem.more }} linha{{ problem.more|pluralize }}.</li>{% endif %}
+        </ul>
+        {% endif %}
+        {% for conflict in smart_paste_duplicate_weekday_sections %}
+        <p><strong>{{ conflict.label }} aparece {{ conflict.sections|length }} vezes:</strong></p>
+        <div class="wod-paste__duplicates">
+            {% for section in conflict.sections %}<pre>Linha {{ section.line_number }}
+{{ section.source_text }}</pre>{% endfor %}
+        </div>
+        {% endfor %}
+        <p>Seu texto está salvo.</p>
+    </div>
+    {% endif %}{% endwith %}
+
+    <form
+        method="post"
+        class="smart-paste-form"
+        hx-post="{% url 'workout-smart-paste' %}"
+        hx-target="#wod-composer-alert"
+        hx-swap="innerHTML"
+        data-wod-input-draft
+        data-draft-kind="weekly"
+        data-draft-url="{% url 'wod-input-draft' %}"
+        data-initial-week="{{ weekly_plan.week_start|date:'Y-m-d' }}"
+        data-initial-program="{{ weekly_plan.workout_program_id|default_if_none:'' }}"
+    >
+        {% csrf_token %}
+        <input type="hidden" name="plan_id" value="{{ weekly_plan.id|default_if_none:'' }}">
+        <input type="hidden" name="plan_version" value="{{ weekly_plan.revision|default_if_none:'' }}">
+        <input type="hidden" name="action" value="parse_text">
+        <input type="hidden" name="label" value="{{ smart_paste_form.label.value|default_if_none:'' }}">
+
+        {% if smart_paste_problem.kind == 'no_day' %}
+        {# Enter num campo aciona o primeiro submit do formulário: não pode ser um dia. #}
+        <input type="submit" hidden>
+        <fieldset class="wod-week__alert wod-paste__days">
+            <legend>{{ smart_paste_problem.title }}</legend>
+            <p>{{ smart_paste_problem.text }}</p>
+            <div>
+                {% for value, name in smart_paste_weekdays %}<button class="button secondary" type="submit" name="assumed_weekday" value="{{ value }}">{{ name }}</button>{% endfor %}
+            </div>
+        </fieldset>
+        {% endif %}
+
+        <div class="wod-paste__context">
+            <label class="wod-paste__field">
+                <span>Modalidade</span>
+                {{ smart_paste_form.workout_program }}
+                {% for error in smart_paste_form.workout_program.errors %}<small class="form-error">{{ error }}</small>{% endfor %}
+            </label>
+            <div class="wod-paste__week">
+                {% include "operations/includes/wod_smart_paste_week_input.html" with field=smart_paste_form.week_start picker_id="smart-paste-week-start-picker" picker_value=smart_paste_picker_value picker_min=smart_paste_picker_min picker_max=smart_paste_picker_max label_text="Semana que começa em" %}
+                {% for error in smart_paste_form.week_start.errors %}<small class="form-error">{{ error }}</small>{% endfor %}
+            </div>
+        </div>
+
+        <div class="wod-paste__source">
+            <div class="wod-paste__source-head">
+                <label for="{{ smart_paste_form.source_text.id_for_label }}">Treino, do jeito que você escreveu</label>
+                <button class="wod-week__link" type="button" data-smart-paste-clipboard>Colar texto copiado</button>
+            </div>
+            {{ smart_paste_form.source_text }}
+            {% for error in smart_paste_form.source_text.errors %}<small class="form-error">{{ error }}</small>{% endfor %}
+            <p class="wod-week__hint" data-smart-paste-clipboard-status role="status" hidden></p>
+            <div class="wod-paste__draft">
+                <p class="wod-week__hint" id="smart-paste-source-hint" data-wod-draft-status role="status">O texto fica salvo sozinho.</p>
+                <button class="wod-week__link" type="button" data-wod-draft-recover hidden>Recuperar versão salva</button>
+                <button class="wod-week__link" type="button" data-wod-draft-discard hidden>Descartar rascunho salvo</button>
+            </div>
+            <p class="wod-week__hint">Ainda não tem o treino? <a href="{{ smartplan_gpt_url }}" target="_blank" rel="noopener noreferrer">Montar no ChatGPT</a></p>
+        </div>
+
+        {% if weekly_plan and weekly_plan.parsed_payload.days %}
+        <p class="wod-week__hint">Você está editando a semana inteira. Mantenha no texto os dias que deseja conservar.</p>
+        {% endif %}
+        {% if week.edits_count %}
+        <p class="wod-week__hint">Você corrigiu {{ week.edits_count }} linha{{ week.edits_count|pluralize }} na conferência. A correção continua valendo enquanto a linha original estiver no texto.</p>
+        {% endif %}
+        {% if week.is_sent %}
+        <p class="wod-week__hint">Este treino já está nas aulas. Nada muda nelas até você conferir e reenviar.</p>
+        {% endif %}
+
+        <div id="wod-composer-alert"></div>
+        <div class="wod-week__bar">
+            {% if weekly_plan and week.is_sent %}<p><a class="wod-week__link" href="{{ week.done_href }}">Voltar sem mudar</a></p>
+            {% else %}<p>Você confere tudo antes de enviar às aulas.</p>{% endif %}
+            <button class="button wod-week__primary" type="submit" data-busy-label="Organizando…">Organizar a semana</button>
+        </div>
+    </form>
+
+    {% if week.recent %}
+    <nav class="wod-paste__recent" aria-label="Outras semanas">
+        <h2>Outras semanas</h2>
+        <ul>
+            {% for item in week.recent %}<li><a href="{{ item.href }}">{{ item.label }}</a> <span>{{ item.status }}</span></li>{% endfor %}
+        </ul>
+    </nav>
+    {% endif %}
+</section>
