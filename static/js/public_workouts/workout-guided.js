@@ -226,82 +226,13 @@
     return Math.max(1, Math.round((Date.now() - (startedAt || Date.now())) / 60000));
   }
 
-  function reviewModel(state) {
-    if (reviewIndex === null || !movements[reviewIndex]) return null;
-    var movement = movements[reviewIndex];
-    var item = state.overview[reviewIndex];
-    var statusText = 'Concluído · ' + item.done + ' de ' + item.total + (item.total === 1 ? ' série' : ' séries');
-    if (item.status === 'skipped') statusText = 'Exercício pulado';
-    else if (item.status === 'incomplete') statusText = item.done + ' de ' + item.total + ' séries · ' + item.skipped + (item.skipped > 1 ? ' puladas' : ' pulada');
-    else if (item.status !== 'done') statusText = item.done + ' de ' + item.total + ' séries';
-    var extra = null;
-    if (movement.freeform && item.status === 'done' && movement.series.length < 30) extra = { action: 'freeform', label: 'Adicionar outra série' };
-    else if (item.status === 'done' && item.firstPending) extra = { action: 'optional', label: 'Fazer a série opcional' };
-    else if (item.skipped) extra = { action: 'redo', label: 'Fazer as séries puladas agora' };
-    return {
-      movement: movement, status: item.status, statusText: statusText, extra: extra,
-      nextLabel: state.next ? movements[state.next.movementIndex].label : '',
-      sets: movement.series.map(function (series, index) {
-        var setKey = key(reviewIndex, index + 1);
-        var entry = recorded.has(setKey) ? (recordedDetails.get(setKey) || {}) : null;
-        return {
-          key: setKey, label: format.setShortLabel(movement, index + 1), entry: entry,
-          valueText: entry ? format.valueText(movement, entry) : (skipped.has(setKey) ? 'Pulada' : (series.required ? 'Pendente' : 'Opcional')),
-        };
-      }),
-    };
-  }
-
-  function summaryModel(state) {
-    var missingParts = [];
-    if (state.missingRequiredSets) {
-      missingParts.push(state.missingRequiredSets + (state.missingRequiredSets === 1 ? ' série obrigatória' : ' séries obrigatórias'));
-    }
-    if (state.missingFreeformMovements) {
-      missingParts.push(state.missingFreeformMovements + (state.missingFreeformMovements === 1 ? ' exercício sem registro' : ' exercícios sem registro'));
-    }
-    return {
-      title: !state.missing ? (state.recordedCount ? 'Treino pronto para finalizar' : 'Registre ao menos uma série')
-        : (state.missing === 1 ? 'Falta ' : 'Faltam ') + missingParts.join(' e ') + ' para finalizar',
-      minutes: elapsedMinutes(), sets: state.recordedCount,
-      doneMovements: state.overview.filter(function (item) { return item.status === 'done'; }).length,
-      totalMovements: state.overview.length,
-      canFinish: state.canFinish,
-      hasPending: !!state.next,
-    };
-  }
-
-  // Carga alvo da Top (#328): só quando o exercício tem séries derivadas da Top.
-  function topTargetModel(step) {
-    if (!step) return null;
-    var movement = step.movement;
-    var derived = movement.series.some(function (row) { return row.top_factor != null; });
-    if (!movement.allowLoad || movement.loadKind === 'fixed_kg' || !derived) return null;
-    return {
-      movementIndex: step.movementIndex,
-      target: movement.topTargetKg == null ? null : movement.topTargetKg,
-      openByDefault: movement.topTargetKg == null && step.series.weight_kg == null,
-    };
-  }
-
   function viewModel() {
-    var state = project();
-    var receiptMovement = receiptKey ? movements[Number(receiptKey.split(':')[0])] : null;
-    var progressIndex = screen === 'review' && reviewIndex !== null ? reviewIndex
-      : (state.current ? state.current.movementIndex : (receiptMovement ? movements.indexOf(receiptMovement) : null));
-    return {
-      movements: movements, state: state, current: state.current, recordedDetails: recordedDetails,
-      dayTitle: dayTitle, progressIndex: progressIndex, rest: restModel(), syncText: syncText(),
-      lastRecordedKey: lastRecordedKey(),
-      topTarget: topTargetModel(state.current),
-      receipt: receiptMovement && recordedDetails.has(receiptKey) ? {
-        movement: receiptMovement, entry: recordedDetails.get(receiptKey), sync: setSync.get(receiptKey) || 'saved',
-        canAddFreeform: receiptMovement.freeform && receiptMovement.series.length < 30,
-      } : null,
-      review: screen === 'review' ? reviewModel(state) : null,
-      summary: summaryModel(state),
-      finished: ended,
-    };
+    return format.viewModel(project(), {
+      movements: movements, recorded: recorded, recordedDetails: recordedDetails, skipped: skipped,
+      key: key, setSync: setSync, screen: screen, reviewIndex: reviewIndex, receiptKey: receiptKey,
+      dayTitle: dayTitle, rest: restModel(), syncText: syncText(), lastRecordedKey: lastRecordedKey(),
+      minutes: elapsedMinutes(), ended: ended,
+    });
   }
 
   function render() {

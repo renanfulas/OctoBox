@@ -3,7 +3,9 @@
 > **Origem:** Fase 1 do plano de qualidade de testes
 > ([quality-plan-prompt.md](./quality-plan-prompt.md)).
 > **Fonte:** JUnit XML do CI PR #75, run 26064321312.
-> **Total broken:** 193 / 896 = **21.6%** taxa de falha pre-existente.
+> **Total broken:** 193 / 896 = **21,54%** taxa de falha pre-existente.
+> **Histórico encerrado em 20/05/2026.** A lista chegou a zero no commit `6fc6a02f`.
+> Para reproduzir a suíte atual consulte [o guia de testes](../README.md).
 
 ---
 

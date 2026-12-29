@@ -282,10 +282,15 @@ def test_iphone13_raw_daily_paste_preserves_text_and_requires_confirmation(
     assert popup.evaluate('el => el.tagName === "DIALOG" && el.open && el.parentElement === document.body')
     panel = popup.locator('.wod-smartplan-popup__panel')
     assert panel.evaluate('el => getComputedStyle(el).backgroundColor') != 'rgba(0, 0, 0, 0)'
-    assert_readable_button(popup.get_by_role('button', name='Publicar mesmo assim'))
+    confirm = popup.get_by_role('button', name='Publicar mesmo assim', exact=True)
+    assert_readable_button(confirm)
     expect(page.locator('textarea[name="smartplan_paste"]')).to_have_value(raw)
     assert not SessionWorkout.objects.filter(session=target).exists()
     assert_no_overflow(page)
+    # O diálogo nativo tem rolagem própria. Confira o alvo do toque após o layout das fontes.
+    page.evaluate('document.fonts.ready.then(() => true)')
+    confirm.scroll_into_view_if_needed()
+    expect(confirm).to_be_in_viewport(ratio=1)
     screenshot(page, f'daily-paste-warning-{theme}.png')
     submit(page, popup, 'Publicar mesmo assim')
     expect(page.locator('.wod-step-intro')).to_contain_text('Aguardando aprovação')

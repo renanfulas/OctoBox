@@ -153,12 +153,9 @@ class SignupFlowIntegrationTest(TestCase):
 **Contrato:**
 - Requer PostgreSQL + `django-tenants` + schemas `box_test_a`, `box_test_b` provisionados
 - Marker obrigatório: `@tag('tenant', 'isolation', 'requires-postgres')`
-- Guard obrigatório no início do método:
-  ```python
-  from django.db import connection
-  if connection.vendor != 'postgresql':
-      self.skipTest('Requer PostgreSQL com django-tenants')
-  ```
+- Use `@pytest.mark.usefixtures('_boundary_schemas')` nos casos com dois schemas.
+  A fixture de sessão verifica o backend e migra os schemas no banco de teste de
+  cada worker antes da transação de classe. Em PostgreSQL, a ausência de tabela falha o teste.
 - Skip apenas por **incompatibilidade de ambiente**, nunca por exceção genérica
 
 **Veto explícito:**
@@ -455,7 +452,7 @@ class TestA(TestCase):
 |---|---|
 | Matriz de CI com 4 jobs (unit/integration/tenant/e2e) | Todos rodam em todo PR exceto e2e (nightly) |
 | `docker-compose.postgres.yml` com PG + Redis | `docker compose -f docker-compose.postgres.yml up -d && pytest -m requires_postgres` funciona |
-| Script `scripts/provision_test_tenants.sh` | Idempotente; cria `box_test_a` e `box_test_b` |
+| Fixture `_boundary_schemas` | Cria e migra `box_test_a` e `box_test_b` no banco do pytest |
 | Política de idade no `broken-tests.txt` | CI falha se algum item > 30 dias |
 
 ---
@@ -600,8 +597,8 @@ tests/test_X.py::TestClassY::test_method_Z  owner=@renan  since=2026-05-01  tick
 ```
 
 **Regras:**
-- Item sem `owner` ou `ticket`: CI falha
-- Item com `since` > 30 dias: CI falha
+- O workflow Full Test Suite usa `OCTOBOX_RUN_BROKEN_TESTS=1` para executar os casos listados.
+- O CI falha se faltarem `owner`, `ticket` ou uma data `since` válida nos últimos 30 dias.
 - Item resolvido: PR remove a linha, não comenta
 
 ### Checklist de review de testes (obrigatório em PR)

@@ -1,7 +1,7 @@
 # OctoBox - Inventario de testes broken (Fase 1 fallback).
 #
 # Auto-populado a partir do JUnit XML do CI (PR #75, run 26064321312, 2026-05-18).
-# Total original: 193 broken (75 failed + 118 errored) de 896 = 21.6% taxa de falha.
+# Total original: 193 broken (75 failed + 118 errored) de 896 = 21,54% taxa de falha.
 # Suite passou: 698 (77.9%). Skipped: 5.
 #
 # QUARENTENA VAZIA — 2026-05-20.
@@ -32,14 +32,12 @@
 #
 # TOTAL RECUPERADO: 193 testes -> 0 quarentenados.
 #
-# COMO USAR (se for necessario adicionar regressoes futuras):
-# - O conftest.py le este arquivo e marca cada node-id como skip.
-# - Adicionar: rode pytest, ache o node-id, cole aqui (1 por linha).
-# - Remover: apague a linha quando confirmar que passa.
-# - Bypass para diagnostico: OCTOBOX_RUN_BROKEN_TESTS=1 desativa o skip.
+# A lista é uma exceção local. O workflow Full Test Suite executa até os
+# casos listados, com OCTOBOX_RUN_BROKEN_TESTS=1, e valida os metadados.
+# Remova a entrada assim que o teste passar. Prazo máximo de 30 dias.
 #
 # FORMATO:
-#   path/file.py::Class::method  [# comentario opcional]
+#   path/file.py::Class::method  owner=@nome  since=YYYY-MM-DD  ticket=#123
 #
 # OBJETIVO: lista DEVE PERMANECER VAZIA. Cada regressao nova deve virar
 # ticket de fix, nao quarentena permanente.

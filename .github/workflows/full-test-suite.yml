@@ -1,22 +1,19 @@
 name: Full Test Suite
 
-# Fase 1 do plano de qualidade de testes (docs/testing/quality-plan-prompt.md).
-# Roda a suite COMPLETA em todo PR + push para main. Testes broken
-# pre-existentes (Fase 0 detectou >24% falhando) sao auto-skip pelo
-# conftest via tests/broken-tests.txt. Lista deve encolher a cada
-# sprint conforme PRs de stabilization avancam.
-#
-# Paralelizacao: pytest-xdist com -n 4 (Fase 0 mediu suite single-thread
-# em ~125min; -n 4 traz para 12-15min).
-#
-# Cobertura: XML uploaded como artifact. Comentario em PR sera adicionado
-# na Fase 2 do plano.
+# O diagnóstico parcial de maio de 2026 foi encerrado com 193 testes
+# recuperados. Ver docs/testing/archive/ e tests/broken-tests.txt.
+# A suíte completa e os três seeds exercitam PostgreSQL e Redis reais.
 
 on:
   push:
     branches:
       - main
   pull_request:
+
+env:
+  OCTOBOX_REQUIRE_POSTGRES: "1"
+  # Mesmo uma entrada de emergência na lista local deve rodar neste CI.
+  OCTOBOX_RUN_BROKEN_TESTS: "1"
 
 jobs:
   full-test-suite:
@@ -26,6 +23,15 @@ jobs:
       pull-requests: write
 
     services:
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+        ports:
+          - 6379:6379
       postgres:
         image: postgres:15
         options: >-
@@ -66,15 +72,14 @@ jobs:
         run: |
           python manage.py migrate --noinput --settings=config.settings.test
 
-      - name: Run full suite (paralelo + skip broken)
+      - name: Run full suite
         env:
           DJANGO_SECRET_KEY: "a-dummy-secret-key-for-ci"
           PHONE_BLIND_INDEX_KEY: "ci-only-blind-index-key"
           DJANGO_SETTINGS_MODULE: config.settings.test
           DATABASE_URL: postgres://user:password@localhost:5432/test_db
           REDIS_URL: redis://localhost:6379
-          # Gate: skip de requires_postgres vira ERROR se banco nao for PG.
-          OCTOBOX_REQUIRE_POSTGRES: "1"
+          OCTOBOX_REQUIRE_REDIS: "1"
         run: |
           python -m pytest \
             --create-db --migrations \
@@ -113,9 +118,7 @@ jobs:
           path: junit-report.xml
 
   # ---------------------------------------------------------------------------
-  # Job: tenant boundary tests (B1-B12)
-  # Roda separado do full-suite porque precisa de schemas box_test_a e
-  # box_test_b provisionados. O full-suite so provisiona box_test (slug=test).
+  # O pytest cria os dois schemas no próprio banco de teste.
   # ---------------------------------------------------------------------------
   tenant-boundary:
     runs-on: ubuntu-latest
@@ -151,28 +154,16 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r requirements_test.txt
 
-      - name: Provision schemas box_test_a e box_test_b
-        env:
-          DJANGO_SECRET_KEY: "a-dummy-secret-key-for-ci"
-          PHONE_BLIND_INDEX_KEY: "ci-only-blind-index-key"
-          DJANGO_SETTINGS_MODULE: config.settings.test
-          DATABASE_URL: postgres://user:password@localhost:5432/test_db
-        run: |
-          python manage.py migrate --noinput
-          bash scripts/provision_test_tenants.sh
-
-      - name: Run tenant boundary tests (B1-B12)
+      - name: Run tenant boundary tests
         env:
           DJANGO_SECRET_KEY: "a-dummy-secret-key-for-ci"
           PHONE_BLIND_INDEX_KEY: "ci-only-blind-index-key"
           DJANGO_SETTINGS_MODULE: config.settings.test
           DATABASE_URL: postgres://user:password@localhost:5432/test_db
           REDIS_URL: redis://localhost:6379
-          OCTOBOX_REQUIRE_POSTGRES: "1"
         run: |
           python -m pytest tests/test_tenant_boundary.py \
             --create-db --migrations \
-            -m "tenant or isolation or requires_postgres" \
             --tb=short \
             --junitxml=junit-boundary.xml \
             -v
@@ -194,6 +185,15 @@ jobs:
         seed: [42, 137, 9999]
 
     services:
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+        ports:
+          - 6379:6379
       postgres:
         image: postgres:15
         options: >-
@@ -232,6 +232,7 @@ jobs:
           DJANGO_SETTINGS_MODULE: config.settings.test
           DATABASE_URL: postgres://user:password@localhost:5432/test_db
           REDIS_URL: redis://localhost:6379
+          OCTOBOX_REQUIRE_REDIS: "1"
         run: |
           python -m pytest \
             --create-db --migrations \

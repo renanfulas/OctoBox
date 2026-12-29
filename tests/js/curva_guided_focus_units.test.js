@@ -58,6 +58,34 @@ const mixed = {
 };
 const straight = { freeform: false, allowLoad: true, series: [{ role: 'top_set', required: true }, { role: 'top_set', required: true }] };
 
+test('o resumo, a revisão e o recibo usam a mesma projeção da sessão', () => {
+  const { key, project } = load('guided-state.js', { window: {} }).CurvaGuidedState;
+  const movements = [straight, { ...mixed, label: 'Agachamento' }];
+  const recorded = new Set([key(0, 1)]);
+  const skipped = new Set([key(0, 2)]);
+  const state = project(movements, recorded, skipped, 1, null, null);
+  const entry = { weight_kg: 22.5, reps: 8 };
+  const session = {
+    movements, key, recorded, skipped, screen: 'review', reviewIndex: 0, minutes: 7,
+    recordedDetails: new Map([['0:1', entry]]), receiptKey: '0:1', setSync: new Map([['0:1', 'queued']]),
+  };
+  const review = format.viewModel(state, session);
+  assert.equal(review.progressIndex, 0);
+  assert.equal(review.review.sets[0].valueText, '22,5 kg × 8');
+  assert.equal(review.review.sets[1].valueText, 'Pulada');
+  assert.equal(review.review.extra.action, 'redo');
+  assert.equal(review.review.nextLabel, 'Agachamento');
+  assert.equal(review.receipt.entry, entry);
+  assert.equal(review.receipt.sync, 'queued');
+  assert.equal(review.summary.minutes, 7);
+  assert.equal(review.summary.canFinish, false);
+  assert.equal(review.summary.title, 'Faltam 3 séries obrigatórias para finalizar');
+  const exercise = format.viewModel(state, { ...session, screen: 'exercise', receiptKey: null });
+  assert.equal(exercise.progressIndex, 1);
+  assert.equal(exercise.review, null);
+  assert.equal(exercise.receipt, null);
+});
+
 test('rótulo da série mostra o papel só quando o exercício mistura papéis', () => {
   assert.equal(format.setLabel(mixed, mixed.series[1], 2), 'Série principal · 2 de 3');
   assert.equal(format.setLabel(mixed, mixed.series[2], 3), 'Série principal · 3 de 3 · opcional');

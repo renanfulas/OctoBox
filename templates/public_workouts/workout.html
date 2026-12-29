@@ -375,66 +375,7 @@ PONTOS CRITICOS:
       {% endif %}
     </section>
 
-    <section id="workout-panel-periodizacao" data-workout-tab-panel>
-      {% if program.periodization %}
-      {% with chart_points=program.periodization|periodization_chart_points current_week=program|current_period_week_number %}
-      {% if chart_points %}
-      <article class="student-card card-decor-topstripe workout-block-card">
-        <h2>Progressão do mesociclo</h2>
-        <div class="workout-period-chart">
-          {% for point in chart_points %}
-          <div class="workout-period-chart__col{% if point.week_number and point.week_number == current_week %} workout-period-chart__col--current{% endif %}">
-            <div class="workout-period-chart__bar-wrap">
-              <span class="workout-period-chart__reps" style="color:{{ point.fg }}">{{ point.reps }}</span>
-              <div class="workout-period-chart__bar" style="height:{{ point.h }}%;background:{{ point.color }}"></div>
-            </div>
-            <span class="workout-period-chart__focus" style="background:{{ point.bg }};color:{{ point.fg }}">{{ point.focus }}</span>
-            <span class="workout-period-chart__label">{{ point.label }}{% if point.week_number and point.week_number == current_week %} · agora{% endif %}</span>
-          </div>
-          {% endfor %}
-        </div>
-      </article>
-      {% endif %}
-      {% endwith %}
-
-      {% if program.periodization.weeks_table %}
-      <article class="student-card card-decor-topstripe workout-block-card">
-        <h2>Semana a semana</h2>
-        <div class="operation-table-wrap">
-          <table>
-            <thead>
-              <tr><th scope="col">Semana</th><th scope="col">Foco</th><th scope="col">Reps</th><th scope="col">Diretriz de carga</th></tr>
-            </thead>
-            <tbody>
-              {% for row in program.periodization.weeks_table %}
-              <tr><td>{{ row.week }}</td><td>{{ row.focus }}</td><td>{{ row.reps }}</td><td>{{ row.guidance }}</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </article>
-      {% endif %}
-      {% if program.periodization.note %}<p class="workout-period-note">{{ program.periodization.note }}</p>{% endif %}
-
-      {% if program.periodization.volume_table %}
-      <article class="student-card card-decor-topstripe workout-block-card">
-        <h2>Volume por grupo muscular</h2>
-        <div class="operation-table-wrap">
-          <table>
-            <thead>
-              <tr><th scope="col">Grupo muscular</th><th scope="col">Séries/sem</th><th scope="col">Frequência</th><th scope="col">Onde</th></tr>
-            </thead>
-            <tbody>
-              {% for row in program.periodization.volume_table %}
-              <tr><td>{{ row.muscle_group }}</td><td>{{ row.sets_per_week }}</td><td>{{ row.frequency }}</td><td>{{ row.where }}</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </article>
-      {% endif %}
-      {% endif %}
-    </section>
+    {% include 'public_workouts/partials/_periodization.html' with program=program only %}
 
     <section id="workout-panel-cargas" data-workout-tab-panel>
       <header class="workout-progress-heading">

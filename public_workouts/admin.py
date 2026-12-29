@@ -1,14 +1,13 @@
 import json
 
-from django import forms
 from django.contrib import admin, messages
-from django.db import IntegrityError, models
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
-from . import nutrition_schema, schema
 from .account_email_lookup import public_workout_accounts_for_email
+from .admin_filters import AwaitingActivationFilter, AwaitingNutritionFilter
+from .admin_forms import PublicWorkoutMealPlanForm, PublicWorkoutProgramDraftForm
 from .admin_email_search import PublicWorkoutAccountExactEmailSearchMixin
 from .guided_prescription import propose_guided_prescription, validate_guided_prescription
 from .guided_draft import prepare_guided_payload
@@ -25,8 +24,6 @@ from .models import (
     PublicWorkoutMovementStatus,
     PublicWorkoutNutritionProfile,
     PublicWorkoutProfessional,
-    PublicWorkoutProfessionalRole,
-    PublicWorkoutProgram,
     PublicWorkoutProgramDelivery,
     PublicWorkoutRefundRequest,
     PublicWorkoutRefundRequestStatus,
@@ -36,12 +33,10 @@ from .models import (
     PublicWorkoutProgramDraftSource,
     PublicWorkoutProgramDraftStatus,
     PublicWorkoutSubscription,
-    PublicWorkoutSubscriptionStatus,
     PublicWorkoutTestimonial,
     PublicWorkoutWorkItem,
     PublicWorkoutWorkItemStatus,
 )
-from .widgets import NutritionPlanEditorWidget
 from .notifications import notify_program_ready
 from .services import (
     ProgramDraftReviewError,
@@ -204,52 +199,6 @@ class PublicWorkoutMovementAdmin(admin.ModelAdmin):
         self.message_user(request, f'{updated} movimento(s) promovido(s) para active.')
 
 
-class AwaitingActivationFilter(admin.SimpleListFilter):
-    """Fila de ativação (Entrega 5, Fase 2, D.2/RT2): quem pagou de verdade
-    (status=ACTIVE) mas ainda não tem plan_slug — Renan/esposa ainda não
-    criaram o PublicWorkoutProgram/atribuíram o slug. É uma query, não uma
-    tabela própria — RT2 exige que isso apareça em algum lugar que se olhe
-    todo dia, não que só exista no banco."""
-
-    title = 'aguardando ativação'
-    parameter_name = 'aguardando_ativacao'
-
-    def lookups(self, request, model_admin):
-        return (('sim', 'Sim — pagou, sem programa ativo'),)
-
-    def queryset(self, request, queryset):
-        if self.value() != 'sim':
-            return queryset
-        # Superset do filtro original (nunca estreita): antes so' pegava
-        # plan_slug vazio. Com o rascunho de IA, Renan tipicamente ja'
-        # preenche plan_slug ANTES de gerar o rascunho (ver
-        # generate_ai_draft abaixo) — sem esta ampliacao, a assinatura
-        # "sumiria" da fila no momento exato em que ainda precisa de
-        # atencao (rascunho pendente de revisao, ou nenhum rascunho gerado
-        # ainda), so' porque plan_slug deixou de ser nulo.
-        slugs_com_programa_ativo = PublicWorkoutProgram.objects.filter(is_active=True).values('slug')
-        return queryset.filter(status=PublicWorkoutSubscriptionStatus.ACTIVE).filter(
-            models.Q(plan_slug__isnull=True) | ~models.Q(plan_slug__in=slugs_com_programa_ativo)
-        )
-
-
-class AwaitingNutritionFilter(admin.SimpleListFilter):
-    title = 'aguardando plano nutricional'
-    parameter_name = 'aguardando_nutricao'
-
-    def lookups(self, request, model_admin):
-        return (('sim', 'Sim — tier com nutrição, sem plano ativo'),)
-
-    def queryset(self, request, queryset):
-        if self.value() != 'sim':
-            return queryset
-        accounts_com_plano = PublicWorkoutMealPlan.objects.filter(is_active=True).values('account_id')
-        return queryset.filter(
-            status=PublicWorkoutSubscriptionStatus.ACTIVE,
-            tier__in=['completo', 'premium'],
-        ).exclude(account_id__in=accounts_com_plano)
-
-
 @admin.register(PublicWorkoutAccount)
 class PublicWorkoutAccountAdmin(admin.ModelAdmin):
     list_display = ('email', 'whatsapp', 'created_at')
@@ -384,51 +333,6 @@ class PublicWorkoutNutritionProfileAdmin(PublicWorkoutAccountExactEmailSearchMix
         return bool(obj) and super().has_view_permission(request, obj)
 
 
-class PublicWorkoutMealPlanForm(forms.ModelForm):
-    """Entrega 6, Fase 4 (D.6): payload continua sendo JSON estruturado —
-    o formulario aceita a forma final como texto JSON (nao um campo por
-    refeicao/item, que exigiria um formset aninhado sem lib nova — ver
-    plano) e valida a mao contra nutrition_schema antes de aceitar salvar.
-    Nunca aceita payload malformado, mesmo digitado direto no admin.
-    """
-
-    payload = forms.CharField(
-        widget=NutritionPlanEditorWidget,
-        help_text=(
-            'Preencha metas, refeições, alimentos e substituições. O payload validado é gerado automaticamente.'
-        ),
-    )
-
-    class Meta:
-        model = PublicWorkoutMealPlan
-        fields = ['account', 'authored_by', 'payload']
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Django reconstroi este form so' com `payload` quando renderiza a
-        # tela de leitura de uma versao ja publicada (has_change_permission
-        # devolve False, ver PublicWorkoutMealPlanAdmin) — 'authored_by'
-        # simplesmente nao existe em self.fields nesse caso.
-        if 'authored_by' in self.fields:
-            self.fields['authored_by'].queryset = PublicWorkoutProfessional.objects.filter(
-                role=PublicWorkoutProfessionalRole.NUTRICAO,
-            )
-        if self.instance.pk and isinstance(self.instance.payload, dict):
-            self.initial['payload'] = json.dumps(self.instance.payload, indent=2, ensure_ascii=False)
-
-    def clean_payload(self):
-        raw = self.cleaned_data['payload']
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise forms.ValidationError(f'JSON invalido: {exc}') from exc
-
-        errors = nutrition_schema.validate_payload(payload)
-        if errors:
-            raise forms.ValidationError(errors)
-        return payload
-
-
 @admin.register(PublicWorkoutMealPlan)
 class PublicWorkoutMealPlanAdmin(PublicWorkoutAccountExactEmailSearchMixin, admin.ModelAdmin):
     """Cada save cria uma VERSAO NOVA (D.6, mesmo padrao de
@@ -456,45 +360,6 @@ class PublicWorkoutMealPlanAdmin(PublicWorkoutAccountExactEmailSearchMixin, admi
 
     def has_view_permission(self, request, obj=None):
         return True
-
-
-class PublicWorkoutProgramDraftForm(forms.ModelForm):
-    """Mesmo padrao de PublicWorkoutMealPlanForm (payload como texto JSON,
-    validado a mao contra schema.validate_payload antes de aceitar salvar)
-    — mas AQUI o payload continua EDITAVEL enquanto pending_review: um
-    rascunho ainda nao e' o snapshot publicado (isso continua sendo
-    PublicWorkoutProgram/publish_program, imutavel, nunca tocado por esta
-    tela), entao corrigir o JSON antes de aprovar e' o proprio ponto da
-    revisao humana — nao uma excecao a regra de imutabilidade."""
-
-    payload = forms.CharField(
-        widget=forms.Textarea(attrs={'rows': 30, 'cols': 100}),
-        help_text=(
-            'JSON estruturado do programa — schema_version, program_id/program_label/started_on/weeks, '
-            'days[].blocks[].movements[], periodization opcional. Ver public_workouts/schema.py.'
-        ),
-    )
-
-    class Meta:
-        model = PublicWorkoutProgramDraft
-        fields = ['account', 'slug', 'payload', 'source']
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if self.instance.pk and isinstance(self.instance.payload, dict):
-            self.initial['payload'] = json.dumps(self.instance.payload, indent=2, ensure_ascii=False)
-
-    def clean_payload(self):
-        raw = self.cleaned_data['payload']
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise forms.ValidationError(f'JSON invalido: {exc}') from exc
-
-        errors = schema.validate_payload(payload)
-        if errors:
-            raise forms.ValidationError(errors)
-        return payload
 
 
 @admin.register(PublicWorkoutProgramDraft)

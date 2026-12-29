@@ -18,18 +18,14 @@ O QUE ESTE ARQUIVO FAZ:
    inves de public.
 
 REQUISITOS DE EXECUCAO:
-- pytest precisa rodar com --create-db --migrations (override do
-  --reuse-db --nomigrations default em pytest.ini), senao migrate_schemas
-  nao consegue criar as tabelas TENANT_APPS no schema do tenant.
+- Mantenha as migrations habilitadas para criar tabelas nos schemas de teste.
+  Se a base anterior usava --nomigrations, recrie-a uma vez com --create-db.
 - DATABASE_URL apontando para PostgreSQL real (django-tenants nao funciona
   em SQLite).
 
 LIMITES CONHECIDOS:
-- O autouse schema_context envolve TODO test, mesmo os que so usam modelos
-  SHARED_APPS. Inofensivo (search_path inclui public como fallback) mas
-  adiciona overhead minimo. Aceitavel no pilot.
-- Tests que NAO usam o fixture 'db' (ex.: testes puros de funcoes utility)
-  ainda recebem o wrap. Tambem inofensivo.
+- O contexto de tenant envolve os testes com banco. Testes puros e classes
+  SimpleTestCase sem bancos habilitados dispensam esse preparo.
 
 PONTOS CRITICOS:
 - PostgreSQL e o caminho padrao. SQLite so existe como escape legado explicito
@@ -46,63 +42,40 @@ import pathlib
 import pytest
 
 
-# === Fase 1 do plano de qualidade: skip de testes broken sem editar
-# cada arquivo. Lista mantida em tests/broken-tests.txt (1 node-id
-# por linha). Ver docs/testing/broken-tests-inventory.md.
-
 _BROKEN_TESTS_FILE = pathlib.Path(__file__).parent / 'tests' / 'broken-tests.txt'
 
 
 def _load_broken_tests() -> set[str]:
-    """Le tests/broken-tests.txt e retorna conjunto de node-ids para skip.
+    """Valida a lista em CI mesmo quando a suíte executa os casos listados."""
+    import datetime
 
-    Formato esperado por linha:
-        path/file.py::Class::method  owner=@nome  since=YYYY-MM-DD  ticket=#NNN
-
-    Regras de validacao (ativadas em CI via OCTOBOX_REQUIRE_POSTGRES=1):
-    - Linhas sem 'owner=' emitem aviso.
-    - Linhas com 'since=' a mais de 30 dias em CI causam falha de sessao.
-
-    OVERRIDE: setar OCTOBOX_RUN_BROKEN_TESTS=1 desativa o skip e roda
-    todos os tests (incluindo broken). Usado para diagnostico.
-    """
-    if os.environ.get('OCTOBOX_RUN_BROKEN_TESTS') == '1':
-        return set()
     if not _BROKEN_TESTS_FILE.exists():
         return set()
 
-    import datetime
-    broken: set[str] = set()
-    is_ci = os.environ.get('CI') == 'true'
-    today = datetime.date.today()
-
-    for raw in _BROKEN_TESTS_FILE.read_text(encoding='utf-8').splitlines():
-        line = raw.split('#', 1)[0].strip()
-        if not line:
+    broken = set()
+    for number, raw in enumerate(_BROKEN_TESTS_FILE.read_text(encoding='utf-8').splitlines(), 1):
+        # Só um # separado inicia comentário. Preserve ticket=#123 e ids parametrizados.
+        line = raw.strip().split(' #', 1)[0]
+        if not line or line.startswith('#'):
             continue
 
-        node_id = line.split()[0]
+        node_id, *fields = line.split()
         broken.add(node_id)
+        if os.environ.get('CI') != 'true':
+            continue
 
-        # Validacao de formato (apenas em CI para nao poluir local).
-        if is_ci:
-            if 'owner=' not in line:
-                print(f'\n⚠ broken-tests.txt: linha sem owner= — {node_id}')
-            if 'since=' in line:
-                try:
-                    since_str = [p for p in line.split() if p.startswith('since=')][0]
-                    since_date = datetime.date.fromisoformat(since_str.replace('since=', ''))
-                    age_days = (today - since_date).days
-                    if age_days > 30:
-                        pytest.exit(
-                            f'\n\n❌ broken-tests.txt: {node_id!r} esta quebrado ha {age_days} dias '
-                            f'(limite: 30). Corrija o teste ou abra ticket para priorizar.\n',
-                            returncode=4,
-                        )
-                except (ValueError, IndexError):
-                    pass
+        metadata = dict(field.split('=', 1) for field in fields if '=' in field)
+        location = f'tests/broken-tests.txt:{number}'
+        if not metadata.get('owner') or not metadata.get('ticket'):
+            raise pytest.UsageError(f'{location} requer owner e ticket')
+        try:
+            since = datetime.date.fromisoformat(metadata.get('since', ''))
+        except ValueError as exc:
+            raise pytest.UsageError(f'{location} requer since=YYYY-MM-DD válido') from exc
+        if not 0 <= (datetime.date.today() - since).days <= 30:
+            raise pytest.UsageError(f'{location} tem data futura ou mais de 30 dias de quarentena')
 
-    return broken
+    return set() if os.environ.get('OCTOBOX_RUN_BROKEN_TESTS') == '1' else broken
 
 
 def pytest_configure(config):
@@ -118,33 +91,19 @@ def pytest_configure(config):
     """
     if os.environ.get('OCTOBOX_REQUIRE_POSTGRES') != '1':
         return
-    # Importa settings lazily para nao forcar setup antes do Django estar pronto.
-    try:
-        from django.conf import settings as djsettings
-        from django.test.utils import setup_test_environment
-        # Verifica via DATABASE ENGINE, nao via connection (ainda nao aberta).
-        db_engine = djsettings.DATABASES.get('default', {}).get('ENGINE', '')
-        if 'postgresql' not in db_engine and 'psycopg' not in db_engine:
-            pytest.exit(
-                '\n\nOCTOBOX_REQUIRE_POSTGRES=1 esta setado mas o banco ativo e SQLite.\n'
-                'Configure DATABASE_URL apontando para PostgreSQL antes de rodar.\n'
-                'Para diagnostico legado sem PostgreSQL: use OCTOBOX_ALLOW_SQLITE_FALLBACK=1 '
-                'e nao sete OCTOBOX_REQUIRE_POSTGRES.\n',
-                returncode=3,
-            )
-    except Exception:
-        # Django ainda nao configurado — deixa o flow normal prosseguir.
-        pass
+    from django.conf import settings
+
+    # pytest.exit levanta uma exceção. Capturá-la aqui anularia a exigência do CI.
+    engine = settings.DATABASES['default']['ENGINE']
+    if 'postgresql' not in engine and 'psycopg' not in engine:
+        pytest.exit(
+            'OCTOBOX_REQUIRE_POSTGRES=1 exige PostgreSQL. Configure TEST_DATABASE_URL ou DATABASE_URL.',
+            returncode=3,
+        )
 
 
 def pytest_collection_modifyitems(config, items):
-    """Marca como skip qualquer test cujo node-id esteja em broken-tests.txt.
-
-    Fase 1 fallback documentado: gate da Fase 0 (>5% falhas) acionado,
-    entao fazemos opt-out explicito via lista versionada em vez de
-    bloquear todo o CI. Cada linha removida da lista significa que um
-    teste foi consertado.
-    """
+    """Aplica a quarentena local. O workflow Full Test Suite executa a lista."""
     broken = _load_broken_tests()
     if not broken:
         return
@@ -244,7 +203,7 @@ def _class_tenant_schema_context(request, test_tenant):
     Escopo 'class' (pytest) cobre TODO o lifecycle de uma TestCase,
     incluindo setUpClass / setUpTestData / setUp / test method / tearDown.
 
-    Resolveu 118 ERRORED de uma vez na Fase 0.5 (61% do inventario).
+    Recuperou 115 dos 118 testes com erro de setup (commit 4dde9745).
 
     OPT-OUT (Sprint 9): classes marcadas @pytest.mark.public_schema rodam no
     schema public (sem schema_context). Necessario para testes que criam ou
@@ -319,9 +278,13 @@ def _clear_process_caches():
     yield
     from django.conf import settings
     from django.core.cache import caches
+    from django.core.cache.backends.locmem import LocMemCache
 
     for alias in settings.CACHES:
-        caches[alias].clear()
+        # RedisCache.clear() executaria FLUSHDB, inclusive em chaves de outros processos.
+        backend = caches[alias]
+        if isinstance(backend, LocMemCache):
+            backend.clear()
 
 
 @pytest.fixture(scope='class', autouse=True)
