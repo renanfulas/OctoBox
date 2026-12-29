@@ -15,6 +15,8 @@ PONTOS CRITICOS:
 - Endpoints versionados devem permanecer previsiveis e pequenos.
 """
 
+import logging
+
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Q
 from django.http import JsonResponse
@@ -37,6 +39,8 @@ from student_identity.resend_webhooks import (
     process_resend_webhook,
 )
 from students.models import Student
+
+logger = logging.getLogger(__name__)
 
 
 class ApiV1ManifestView(View):
@@ -70,20 +74,28 @@ class ApiV1HealthView(View):
     velho porque nada comparava "o que esta no ar" com "o que devia estar" —
     ver get_deployed_commit_sha() e o job check-deployed-version em
     .github/workflows/deploy-vps.yml.
+
+    Banco fora responde 503 com healthy=false e tenants_active=null: o
+    runtime-check, o deploy e o rollback usam `curl --fail`, e
+    deploy/healthcheck.sh olha so o codigo HTTP. Zero boxes sem erro e saudavel.
+    Release divergente continua 200 (quem consome le o corpo).
     """
 
     def get(self, request, *args, **kwargs):
-        tenants_active = 0
+        database_ok = True
+        tenants_active = None
         try:
             from control.models import Box
             tenants_active = Box.objects.filter(status=Box.Status.ACTIVE).count()
-        except Exception:
-            pass
+        except Exception as exc:
+            database_ok = False
+            logger.error('health_database_unavailable error_type=%s', type(exc).__name__)
         deployed_sha = get_deployed_commit_sha()
         loaded_sha = get_loaded_release_sha()
         release_consistent = (
             deployed_sha is None and loaded_sha is None
         ) or bool(deployed_sha and loaded_sha and deployed_sha == loaded_sha)
+        healthy = database_ok and release_consistent
         return JsonResponse(
             {
                 'version': 'v1',
@@ -95,10 +107,11 @@ class ApiV1HealthView(View):
                 'tenants_active': tenants_active,
                 'deployed_sha': deployed_sha,
                 'loaded_sha': loaded_sha,
-                'healthy': release_consistent,
+                'healthy': healthy,
                 'release_consistent': release_consistent,
-                'status': 'ok' if release_consistent else 'degraded',
-            }
+                'status': 'ok' if healthy else 'degraded',
+            },
+            status=200 if database_ok else 503,
         )
 
 

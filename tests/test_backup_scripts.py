@@ -136,6 +136,13 @@ class RuntimeCheckOffsiteBackupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("backup dos segredos", result.stdout)
 
+    def test_health_http_error_fails(self):
+        # Banco fora: o health responde 503 e o `curl -f` sai com 22, sem corpo.
+        _executable(self.bin / "curl", "exit 22")
+        result = self._run()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("healthcheck falhou", result.stdout)
+
 
 class BackupSyncReleaseTests(unittest.TestCase):
     def test_sync_runs_the_dump_script_of_its_own_release(self):
